@@ -1,5 +1,19 @@
 # Revelry Games / LocalPlay — Production Deployment Guide
 
+## Latest verified operation — November 27, 2026 PST
+
+AI quiz generation is restored in gamma and production after a **credential-only**
+`GEMINI_API_KEY` replacement. Actual five-question HTTP requests passed in gamma
+before production. Both environments retain `gemini-2.5-flash-lite`, their existing
+immutable images, serving source/static files, data mounts and resource settings.
+This did not deploy the current repository HEAD, apply SQL, publish IONOS files,
+or close the broader credential incident. See
+[the November recovery evidence](RELEASE-EVIDENCE-2026-11.md) for exact identities,
+tests, the operation-specific exception and recovery limits.
+
+The sections below include dated historical rollout records. A prior code or
+migration qualification is not evidence that its complete source is serving now.
+
 ## Architecture Overview
 
 ```
@@ -61,12 +75,25 @@ this repo must carry the policy instead of relying on operator memory.
 
 ## Current VM State
 
-As of the SPA rollout, the VM has both LocalPlay containers deployed:
+Verified November 27, 2026 PST, after the key-only recovery:
 
 | Environment | Domain | Container | Image | VM bind | Data dir |
 |-------------|--------|-----------|-------|---------|----------|
-| Production | `gamesapi.revelryapp.me` | `games-backend` | `revelry-backend:latest` | `127.0.0.1:8000` | `/home/revelry-games/revelry-data` |
-| Gamma | `gamesapi-gamma.revelryapp.me` | `games-backend-gamma` | `revelry-backend-gamma:latest` | `127.0.0.1:8004` | `/home/revelry-games/revelry-data-gamma` |
+| Production | `gamesapi.revelryapp.me` | `games-backend` | `sha256:7b328e823c246c5d75627d21c5e67cc2ea8536190f8d933f6c0ffa7960ac7e5e` | `127.0.0.1:8000` | `/home/revelry-games/revelry-data` |
+| Gamma | `gamesapi-gamma.revelryapp.me` | `games-backend-gamma` | `sha256:7d1f4302175f208862c828b1afff2ea17dd15bf13021fcbbc79098905c2a295e` | `127.0.0.1:8004` | `/home/revelry-games/revelry-data-gamma` |
+
+Image identity alone is insufficient for this runtime: gamma also retains the
+previously qualified frontend repair in its writable filesystem. The recovery
+preserved and verified the complete serving static trees (46 gamma files, 63
+production files, including hidden files). Recreating from an image without
+preserving that tree would discard the repair. The general deploy helper also
+upserts OAuth environment settings; do not use it as a key-rotation shortcut.
+
+The replaced revoked-key containers are retained **stopped with restart disabled**.
+They must not be started as recovery. Use the preserved application artifacts and
+current data with a validated clean key, or AI disabled; never restore the revoked
+key or rewind the shared database. The private operation journal holds the exact
+launch configuration and recovery procedure.
 
 The older backup containers `revelry-platform` and `revelry-gamma` may exist on the VM. They are not managed by `scripts/deploy-gcp.sh`; the LocalPlay deploy script only stops/removes `games-backend` and `games-backend-gamma`.
 
@@ -111,6 +138,10 @@ artifact/config freeze, migration hashes, recovery backups, ordered IONOS public
 production QA, observation thresholds and rollback. This documentation update does not deploy
 production, apply its pending migrations or close the Revelry performance gate.
 
+Those are October qualification records. The November credential-only recovery
+did not re-audit migration application, qualify the whole local source tree, or
+promote another feature. Other capability rows retain their dated evidence.
+
 The review fixes party/content/capability boundaries and Revelry mirror metadata, atomic quiz
 ownership/saves, wallet identity conservation, timer cleanup, reconnect/result restoration,
 empty-lobby configuration recovery, native guest links, and default-game replay. Managed replay
@@ -125,7 +156,8 @@ deployment below.
 |---|---|---|---|
 | Wallet identity merge (October review) | ✅ applied + verified 2026-10-03 | pending | `20261003T000000_wallet_merge_identity{,_gamma}.sql`; preserves drained purchases, transfers paid history once, distinguishes genuine later purchases from legacy retained history, and serializes target eligibility. |
 | Atomic custom quiz save (October review) | ✅ applied + verified 2026-10-03 | pending | `20261003T010000_atomic_quiz_save{,_gamma}.sql`; service-role-only RPC, owner lock, transactional metadata/questions replacement. Required before the new adapter. Verification leaves zero synthetic rows. |
-| Deployed code (backend+SPA) | **`dfcb266e` (2026-10-03 PDT / October 4 UTC)** | unlabeled mixed artifact (last recorded 2026-08-09) | Gamma running OCI revision label verified as `dfcb266e5b6a93bad344d7e0c7c0975363844c42`, image `sha256:e318edd8cd2b812370b665b42ada8afdf4cbfdc600ff510d700501277ae6b275` (maintenance layer on retained `0bf94209` base). Preflight and health passed, Supabase prefix `games_gamma_`. Production was not deployed; its running image remains `sha256:7b328e823c246c5d75627d21c5e67cc2ea8536190f8d933f6c0ffa7960ac7e5e` (older image has no revision label). Preserve production grace OFF (`PARTY_GRACE_HOURS=0`) and ads OFF. See October release verification below and the August history for the prior production rollout. |
+| Serving artifacts (November 27 recovery) | Existing image `sha256:7d1f4302175f208862c828b1afff2ea17dd15bf13021fcbbc79098905c2a295e` plus retained frontend repair | Existing image `sha256:7b328e823c246c5d75627d21c5e67cc2ea8536190f8d933f6c0ffa7960ac7e5e` | Key-only container recreation preserved immutable images, top-level Python sources, complete static trees, mounts and non-key launch settings. This is not a whole-HEAD code deployment. Exact containers and evidence: [November record](RELEASE-EVIDENCE-2026-11.md). The October source/image record below is historical. |
+| AI quiz generation / Gemini credential | ✅ real HTTP verified 2026-11-27 | ✅ real HTTP verified after gamma, 2026-11-27 | Replacement `GEMINI_API_KEY` installed and persisted; five valid questions returned in 4.265s / 4.010s with native-origin CORS allowed. Free and paid model settings remain `gemini-2.5-flash-lite`. Liveness/provider metadata alone do not establish generation readiness. |
 | Account deletion (migration + endpoint) | ✅ live + verified | ✅ live + verified | 2026-07-19: `sql/migrations/20260718T000000_account_deletion.sql` applied via Management API (gamma first, then prod): `*_deleted_accounts` denylist + `*_delete_account` RPC created, `*_token_transactions_wallet_id_fkey` **CASCADE dropped** (constraint names pre-verified against pg_constraint on both prefixes). Synthetic account cycle on each env: user+wallet(240)+ledger row → RPC delete → user/wallet gone, **ledger retained**, denylisted, re-delete `already_deleted`; live resurrection probe (`/tokens/balance` with the deleted id) returned 200/balance:0 and created **no wallet, no signup bonus**. All test rows cleaned (0 residue). |
 | Login-streak bonus (SQL RPC) | ✅ live | ✅ live | applied 2026-07-08, targeted migration |
 | Check-in games policy (`party_quests`, `find_someone`) | ✅ enabled | ✅ enabled | policy rows 2026-07-08; prod Party Quests upgraded from quick-start-only on 2026-07-14 |
@@ -2441,38 +2473,41 @@ ssh u69414981@home420463025.1and1-data.host "du -sh ~/revelryapp/games/"
 
 ---
 
-## GCP Firewall (Access Restriction)
+## GCP Firewall (HTTP(S) and SSH are separate)
 
-The backend is locked down so only your home IP can reach it. Anyone else gets a connection timeout.
+Verified November 27, 2026: `allow-http` and `allow-https` admit public IPv4
+traffic on ports 80/443. SSH has a separate source allowlist. An SSH timeout does
+not imply a public API outage, and `gcloud compute ssh` does not bypass ingress.
 
-**Current rules**: `allow-http` and `allow-https` are restricted to your home IPv4.
-**SSH is unaffected** — `gcloud compute ssh` always works regardless of these rules.
+The approved persistent rule `lp-ssh-avi-20261127-c82d28` permits only TCP/22 from
+the verified operator IPv4 `/32`, targeting a unique tag of the same name on
+`revelry-backend` (instance ID `4113864939271867208`, `us-central1-a`). Priority
+65534 preserves higher-priority denies. Its exact source is retained privately;
+do not publish home addresses. The legacy `default-allow-ssh` rule and its three
+existing source addresses were preserved. Existing-key login with pinned host
+identity passed after the addition.
 
 ### Check current rules
 ```bash
 gcloud compute firewall-rules list --project=revelryapp \
-  --format="table(name,allowed,sourceRanges)" \
-  --filter="name:(allow-http OR allow-https)"
+  --format="table(name,allowed,targetTags,disabled)" \
+  --filter="name:(allow-http OR allow-https OR default-allow-ssh OR lp-ssh-avi-20261127-c82d28)"
 ```
 
 ### Update after IP change
 
-If the game stops working, your ISP probably changed your IP.
+Privately compare current egress (confirmed independently), the VM's current
+address/network/tags and effective SSH ingress. A timeout occurs before key
+authentication; do not rotate SSH keys or edit public HTTP(S) rules to repair it.
+Any authorized update must remain a single IPv4 `/32` on the owned VM-scoped
+SSH rule, preserve unrelated rules/tags, and verify pinned-host login afterward.
 
-```bash
-# Get your new IP
-curl -s https://ifconfig.me
-
-# Update both rules (replace NEW_IP with your actual IP)
-gcloud compute firewall-rules update allow-http --project=revelryapp --source-ranges="NEW_IP/32"
-gcloud compute firewall-rules update allow-https --project=revelryapp --source-ranges="NEW_IP/32"
-```
-
-### Open to everyone (remove restriction)
-```bash
-gcloud compute firewall-rules update allow-http --project=revelryapp --source-ranges="0.0.0.0/0"
-gcloud compute firewall-rules update allow-https --project=revelryapp --source-ranges="0.0.0.0/0"
-```
+For removal, first verify the owned rule's ID and exact current fields, delete
+only that unchanged rule, then remove only its owned VM tag using the current
+tags fingerprint. Stop on drift; never restore a stale full tag array or widen
+the shared legacy rule. November's SSH-only backup exception and the later
+key-only recovery exception are separate, operation-specific decisions, not
+standing infrastructure or release permissions.
 
 ---
 
@@ -2521,7 +2556,7 @@ The e2-micro VM + 30GB disk in us-central1 is covered by GCP's Always Free tier,
 | Docker won't start | `docker logs games-backend --tail 80` or `docker logs games-backend-gamma --tail 80` |
 | SSL cert expired | `sudo certbot renew && sudo systemctl reload nginx` |
 | Old JS bundles cached | Publish the reviewed entry point after new hashed assets, retain old assets through rollback/open-tab overlap, and verify the PWA update flow between rounds; do not clear `assets/` during promotion |
-| API suddenly unreachable | Home IP probably changed — update firewall rules (see section above) |
+| API suddenly unreachable | Check public HTTPS, VM/container/nginx status and effective ingress; diagnose SSH separately. Do not assume a changed home IP caused a public API outage. |
 | VM stopped unexpectedly | Billing cap may have triggered — re-link billing (see billing cap section) |
 | `gamesapi.revelryapp.me` returns 502 | Check `games-backend` is running and bound to `127.0.0.1:8000` |
 | `gamesapi-gamma.revelryapp.me` returns 502 | Check `games-backend-gamma` is running and bound to `127.0.0.1:8004` |

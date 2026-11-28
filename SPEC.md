@@ -476,7 +476,14 @@ Validation requires:
 ### Providers
 
 - `GET /providers`
-  - Returns provider availability for Ollama, Gemini, and Claude.
+  - Returns provider metadata for Ollama, Gemini, and Claude.
+  - Ollama availability uses a reachability probe; Gemini/Claude availability is
+    configured-key presence and does not validate authentication or generation.
+- `GET /health`
+  - Returns process liveness; it does not qualify database, provider or gameplay readiness.
+  - AI readiness requires actual owned-fixture generation. Credential activation
+    and model overrides follow [SPEC-REMOTE-CONFIG.md](SPEC-REMOTE-CONFIG.md);
+    current hosted evidence is recorded in [DEPLOY.md](DEPLOY.md).
 
 ### Quiz
 
