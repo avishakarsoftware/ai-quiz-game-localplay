@@ -1,12 +1,16 @@
 """Exact mutation snapshots over real PostgREST, on the opt-in local harness."""
+import os
 import uuid
 
+import httpx
+import jwt
 import pytest
 
 import config
 import main
 from integration_clock import resource_updated_at
-from postgrest_harness import HARNESS_READY, SKIP_REASON, _proxy_base_url, postgrest_stack, sdb
+from postgrest_harness import DSN, HARNESS_READY, SKIP_REASON, _proxy_base_url, postgrest_stack, sdb, truncate_all
+from postgres_target_safety import connect_local_postgres
 
 pytestmark = pytest.mark.skipif(not HARNESS_READY, reason=SKIP_REASON)
 QUESTIONS = [{"text":"Question?","options":["A","B"],"answer_index":0}]
@@ -17,6 +21,45 @@ def adapter(sdb, monkeypatch, request):
     monkeypatch.setattr(config, "TABLE_PREFIX", request.param)
     monkeypatch.setattr(sdb, "_client", None)
     return sdb
+
+
+@pytest.mark.parametrize("prefix", ["games_", "games_gamma_"])
+def test_fixture_preserves_runtime_and_restricted_clock_privileges(postgrest_stack, prefix):
+    with connect_local_postgres(DSN, autocommit=True) as conn:
+        for table in ("quiz_packs", "generated_content", "game_sessions"):
+            for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+                assert conn.execute("SELECT has_table_privilege('service_role', %s, %s)",
+                                    (f"public.{prefix}{table}", privilege)).fetchone()[0] is True
+        # Compare the actual ACL, including PUBLIC, rather than granting broad
+        # test access that would hide a regression in the rendered schema.
+        acl = conn.execute(
+            "SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END, a.privilege_type "
+            "FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a WHERE c.oid = %s::regclass",
+            (f"public.{prefix}integration_content_tombstones",),
+        ).fetchall()
+        assert {(role, privilege) for role, privilege in acl if role != 'postgres'} == {
+            ('service_role', 'SELECT'), ('service_role', 'INSERT'), ('service_role', 'UPDATE'),
+        }
+        for role in ("anon", "authenticated", "service_role"):
+            for helper in ("stamp_integration_clock", "record_content_deletion_clock", "validate_inserted_integration_clock"):
+                assert conn.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')",
+                                    (role, f"public.{prefix}{helper}()")).fetchone()[0] is False
+            for rpc in ("save_quiz_pack(text,text,text,jsonb)", "delete_integration_content(text,text,text)", "delete_account(text)"):
+                assert conn.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')",
+                                    (role, f"public.{prefix}{rpc}")).fetchone()[0] is (role == "service_role")
+
+
+def test_fixture_resets_both_prefixes_and_tombstones(postgrest_stack):
+    identity = "fixture_reset_" + uuid.uuid4().hex
+    with connect_local_postgres(DSN, autocommit=True) as conn:
+        for prefix in ("games_", "games_gamma_"):
+            conn.execute(f"INSERT INTO {prefix}wallets(id,balance,created_at,updated_at) VALUES (%s,1,1,1)", (identity,))
+            conn.execute(f"INSERT INTO {prefix}integration_content_tombstones(content_type,content_id,occurred_at_us) "
+                         "VALUES ('game',%s,1)", (identity,))
+        truncate_all(postgrest_stack)
+        for prefix in ("games_", "games_gamma_"):
+            assert conn.execute(f"SELECT 1 FROM {prefix}wallets WHERE id=%s", (identity,)).fetchone() is None
+            assert conn.execute(f"SELECT 1 FROM {prefix}integration_content_tombstones WHERE content_id=%s", (identity,)).fetchone() is None
 
 
 def test_real_rest_content_save_delete_return_exact_payload_and_clock(adapter):
@@ -38,6 +81,34 @@ def test_real_rest_content_save_delete_return_exact_payload_and_clock(adapter):
     assert removed["title"] == "Edited" and removed["payload"]["game"]["prompts"] == ["dog"]
     assert resource_updated_at(removed) > resource_updated_at(updated)
     assert adapter.get_game_content(owner, content["id"]) is None
+
+
+def test_real_rest_rejects_tombstone_delete_and_client_access(adapter):
+    owner = "clock_acl_" + uuid.uuid4().hex
+    content = adapter.save_game_content(owner, "drawing", "Retained clock", {"game":{"prompts":["cat"]}})
+    deleted = adapter.delete_game_content(owner, content["id"], return_snapshot=True)
+    client = adapter._sb()
+    filters = {"content_type":"eq.game", "content_id":f"eq.{content['id']}"}
+    before = client.select("integration_content_tombstones", filters=filters)
+    assert len(before) == 1 and before[0]["occurred_at_us"] == deleted["integration_updated_at_us"]
+    with pytest.raises(adapter.SupabaseDBError) as denied:
+        client.delete("integration_content_tombstones", filters=filters)
+    assert denied.value.code == "42501"
+    assert client.select("integration_content_tombstones", filters=filters) == before
+    # Sign only local fixture actors with the same synthetic secret as the
+    # loopback-only stack. Neither client role can read retained clocks or call
+    # the service-only deletion RPC despite Supabase-like default privileges.
+    secret = os.getenv("PARITY_JWT_SECRET", "parity-postgrest-jwt-secret-at-least-32-chars-long")
+    for role in ("anon", "authenticated"):
+        headers = {"Authorization":f"Bearer {jwt.encode({'role':role}, secret, algorithm='HS256')}"}
+        response = httpx.get(f"{config.SUPABASE_URL}/rest/v1/{config.TABLE_PREFIX}integration_content_tombstones",
+                             params=filters, headers=headers, timeout=5)
+        assert response.status_code in (401, 403) and response.json()["code"] == "42501"
+        response = httpx.post(f"{config.SUPABASE_URL}/rest/v1/rpc/{config.TABLE_PREFIX}delete_integration_content",
+                              json={"p_owner_wallet_id":owner,"p_content_id":content["id"],"p_content_type":"game"},
+                              headers=headers, timeout=5)
+        assert response.status_code in (401, 403) and response.json()["code"] == "42501"
+    assert client.select("integration_content_tombstones", filters=filters) == before
 
 
 @pytest.mark.parametrize("terminal", ["cancelled","expired","superseded","complete"])

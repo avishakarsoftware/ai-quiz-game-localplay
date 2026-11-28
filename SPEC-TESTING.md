@@ -103,6 +103,42 @@ query overrides, keyword DSNs, and multiple hosts cannot bypass the local-target
 service-based routing, unsafe inherited host/hostaddr defaults, and missing hosts. The
 `test_postgres_target_safety.py` no-network suite runs in the Postgres CI job.
 
+`scripts/parity-stack.sh` creates the Supabase roles and their public-schema default
+privileges **before** applying both `games-schema.sql` and `games-gamma-schema.sql`.
+PostgREST starts only after both schemas apply without SQL errors. A blanket grant
+after schema installation is forbidden in this fixture: it would undo the explicit
+service-only RPCs, non-callable trigger helpers and restricted clock tombstone ACLs.
+Ordinary service-role content/session CRUD remains available; tombstones grant only
+SELECT, INSERT and UPDATE to that role, and no access to PUBLIC/anon/authenticated.
+The raw REST clock suite checks the actual ACLs and rejects service-role tombstone
+DELETE and client-role reads/RPC calls, including after account migration reinstallation.
+
+The fixture's admin connection resets both exact app prefixes and their opaque
+tombstones between tests. The restricted tombstones do not grant runtime TRUNCATE.
+Parallel local runs can choose unique `PARITY_PG_NAME` / `PARITY_REST_NAME` and unused
+`PARITY_PG_PORT` / `PARITY_REST_PORT`. Use the same overrides for `up`, `env` and `down`,
+and never replace another actor's containers. These are disposable local fixture
+settings, not changes to application schemas or hosted privileges.
+
+The browser E2E job uses `ubuntu-24.04`, which is supported by the locked
+Playwright 1.60.0 browser installer. `ubuntu-latest` selected Ubuntu 26.04 in
+CI run `46088846766` and failed before the behavioral tests could start. Upgrade
+the runner only together with a qualified Playwright/browser version.
+
+The November 27 follow-up to CI run `46088846766` corrects six gamma
+`403/42501` failures in the broad Supabase coverage pass: the earlier fixture
+installed only the production prefix and later-created gamma tables lacked
+ordinary service-role CRUD grants. On a fresh owned PostgreSQL 16 / PostgREST
+12.2.3 stack, the clock/permission suite passed **17** before the account migration
+fixture ran, then **25** with migration reinstallation first. The exact broad CI
+coverage target (`tests/`, excluding `test_e2e.py`) passed **1,888**, skipped **27**
+opt-in cases, and measured **84%** Supabase-layer coverage locally on Python
+3.14.2. The run used a sanitized environment and disabled dotenv; randomized
+ordering, assertions and timeouts were unchanged. Existing resource warnings
+remained visible. These checks overlap and do not qualify hosted gamma, shared
+project restoration or optional SQL suites. Both owned containers were removed
+after ID verification. Hosted CI separately qualifies the supported browser runner.
+
 ### Ownership refusal regression contract
 
 Quiz-pack save tests cover both adapter preflight refusal and a missed-preflight atomic RPC

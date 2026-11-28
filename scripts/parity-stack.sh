@@ -19,8 +19,8 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PG_NAME="revelry-parity-pg"
-REST_NAME="revelry-parity-rest"
+PG_NAME="${PARITY_PG_NAME:-revelry-parity-pg}"
+REST_NAME="${PARITY_REST_NAME:-revelry-parity-rest}"
 PG_PORT="${PARITY_PG_PORT:-55450}"
 REST_PORT="${PARITY_REST_PORT:-55451}"
 PG_PASS="parity"
@@ -102,26 +102,30 @@ docker exec "$PG_NAME" pg_isready -U postgres -q 2>/dev/null || die "Postgres ne
 # without them silently skips 52 policy statements (they error, the tables still get created, and it
 # looks like it worked).
 echo "[parity] creating Supabase-equivalent roles"
-docker exec -i "$PG_NAME" psql -U postgres -d parity -q >/dev/null <<'SQL'
+docker exec -i "$PG_NAME" psql -U postgres -d parity -q -v ON_ERROR_STOP=1 >/dev/null <<'SQL' || die "role/default privilege setup failed"
 DO $$ BEGIN CREATE ROLE anon NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN CREATE ROLE authenticated NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN CREATE ROLE service_role NOLOGIN BYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN CREATE ROLE authenticator LOGIN PASSWORD 'parity' NOINHERIT; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 GRANT anon, authenticated, service_role TO authenticator;
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+-- Supabase grants these defaults before app objects are created. The rendered
+-- schemas can then revoke access to server-only RPCs, helpers and tombstones.
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
 SQL
 ROLES=$(docker exec "$PG_NAME" psql -U postgres -d parity -tAc \
     "select count(*) from pg_roles where rolname in ('anon','authenticated','service_role','authenticator')")
 [ "$ROLES" = "4" ] || die "expected 4 roles, found $ROLES (did the heredoc reach psql? -i is required)"
 
-echo "[parity] applying sql/games-schema.sql (prod prefix: games_)"
-ERRORS=$(docker exec -i "$PG_NAME" psql -U postgres -d parity < "$ROOT/sql/games-schema.sql" 2>&1 | grep -ci '^ERROR' || true)
-[ "$ERRORS" = "0" ] || die "schema applied with $ERRORS errors"
-docker exec -i "$PG_NAME" psql -U postgres -d parity -q >/dev/null <<'SQL'
-GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
-GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
-GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO service_role;
-SQL
+# Both prefixes must exist before PostgREST caches the schema. Do not grant all
+# privileges afterward: that would undo the schemas' explicit restricted ACLs.
+for schema in games-schema.sql games-gamma-schema.sql; do
+    echo "[parity] applying sql/$schema"
+    docker exec -i "$PG_NAME" psql -U postgres -d parity -q -v ON_ERROR_STOP=1 \
+        < "$ROOT/sql/$schema" >/dev/null || die "$schema failed to apply"
+done
 
 TABLES=$(docker exec "$PG_NAME" psql -U postgres -d parity -tAc \
     "select count(*) from information_schema.tables where table_schema='public' and table_name like 'games_%'")

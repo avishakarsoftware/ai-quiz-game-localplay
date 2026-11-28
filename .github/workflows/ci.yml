@@ -142,7 +142,9 @@ jobs:
   # stayed green (REVIEW-2026-08 T1). It enumerates GET /catalog at runtime, so a newly added
   # game is covered with zero test-writing; test_e2e_game_coverage.py guards drivability.
   frontend-e2e:
-    runs-on: ubuntu-latest
+    # Playwright 1.60.0 does not support Chromium on Ubuntu 26.04.
+    # Keep the runner aligned with the lockfile until a qualified browser upgrade.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

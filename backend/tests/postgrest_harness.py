@@ -125,6 +125,7 @@ _TABLES = (
     "achievements", "gifts", "share_snapshots", "game_results", "app_settings",
     "quiz_packs", "quiz_questions", "generated_content", "media_assets",
     "game_sessions", "host_app_catalog_flags",
+    "integration_content_tombstones",
 )
 
 
@@ -138,7 +139,7 @@ def start_proxy() -> tuple[_ThreadedServer, str]:
 
 
 def truncate_all(psycopg_module) -> None:
-    """Wipe every games_* table. Guarded by _assert_local_target()."""
+    """Reset both exact app prefixes in the disposable, guarded local fixture."""
     _assert_local_target()
     with psycopg_module.connect(DSN, autocommit=True) as conn:
         with conn.cursor() as cur:
@@ -148,7 +149,11 @@ def truncate_all(psycopg_module) -> None:
                     "WHERE table_schema='public' AND table_name LIKE 'games_%'"
                 ).fetchall()
             ]
-            wanted = {f"games_{t}" for t in _TABLES} & set(existing)
+            wanted = {
+                f"{prefix}{table}"
+                for prefix in ("games_", "games_gamma_")
+                for table in _TABLES
+            } & set(existing)
             if wanted:
                 cur.execute(f"TRUNCATE {', '.join(sorted(wanted))} CASCADE")
 
