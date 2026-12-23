@@ -110,8 +110,8 @@ export function clearOrganizerSession(): void {
 
 // --- Session Token (Auth Phase 2) ---
 
-const SESSION_TOKEN_KEY = 'revelry_session_token';
-const USER_PROFILE_KEY = 'revelry_user_profile';
+export const SESSION_TOKEN_KEY = 'revelry_session_token';
+export const USER_PROFILE_KEY = 'revelry_user_profile';
 
 export function getSessionToken(): string | null {
     return get(SESSION_TOKEN_KEY);
@@ -149,8 +149,12 @@ export function clearUserProfile(): void {
     remove(USER_PROFILE_KEY);
 }
 
-export function signOut(): void {
+export function clearAccountSession(): void {
     clearSessionToken();
     clearUserProfile();
+}
+
+export function signOut(): void {
+    clearAccountSession();
     clearCheckoutPending();
 }

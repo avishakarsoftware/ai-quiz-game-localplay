@@ -356,6 +356,16 @@ SHARED_ANSWER_TYPES = frozenset({"quiz", "bluff"})
 
 
 
+def _valid_reclaim_token(provided: object, expected: object) -> bool:
+    """Existing seats require their retained capability, never just a nickname."""
+    return (
+        type(provided) is str and type(expected) is str
+        and bool(provided) and bool(expected)
+        and provided.isascii() and expected.isascii()
+        and hmac.compare_digest(provided, expected)
+    )
+
+
 class Room:
     def __init__(self, room_code: str, game_data: dict, time_limit: int = 15,
                  organizer_token: str = "", content_id: str = "",
@@ -2327,7 +2337,7 @@ class SocketManager:
                     # Verify session token to prevent nickname hijacking
                     provided_token = message.get("session_token", "")
                     expected_token = room.player_tokens.get(nickname, "")
-                    if expected_token and not hmac.compare_digest(str(provided_token), expected_token):
+                    if not _valid_reclaim_token(provided_token, expected_token):
                         ws = room.connections.get(client_id)
                         if ws:
                             await ws.send_json({"type": "ERROR", "message": "Nickname is taken"})
@@ -2442,7 +2452,7 @@ class SocketManager:
                     existing_nickname = room.players[existing_id]["nickname"]
                     provided_token = message.get("session_token", "")
                     expected_token = room.player_tokens.get(existing_nickname, "")
-                    if expected_token and not hmac.compare_digest(str(provided_token), expected_token):
+                    if not _valid_reclaim_token(provided_token, expected_token):
                         ws = room.connections.get(client_id)
                         if ws:
                             await ws.send_json({"type": "ERROR", "message": "Nickname is taken"})
@@ -6242,22 +6252,18 @@ class SocketManager:
         body["payload"] = {key: value for key, value in body["payload"].items() if value is not None}
         body = {key: value for key, value in body.items() if value is not None}
         raw = json.dumps(body, separators=(",", ":")).encode()
-        timestamp = str(int(time.time()))
-        headers = {
-            "Content-Type": "application/json",
-            "X-LocalPlay-Event-Id": body["event_id"],
-            "X-LocalPlay-Timestamp": timestamp,
-        }
         signing_secret = self._callback_signing_secret()
-        if signing_secret:
-            signature = hmac.new(
-                signing_secret.encode(),
-                f"{timestamp}.".encode() + raw,
-                hashlib.sha256,
-            ).hexdigest()
-            headers["X-LocalPlay-Signature"] = f"sha256={signature}"
         with httpx.Client(timeout=5.0) as client:
             for attempt in range(3):
+                timestamp = str(int(time.time()))
+                headers = {
+                    "Content-Type": "application/json",
+                    "X-LocalPlay-Event-Id": body["event_id"],
+                    "X-LocalPlay-Timestamp": timestamp,
+                }
+                if signing_secret:
+                    signature = hmac.new(signing_secret.encode(), f"{timestamp}.".encode() + raw, hashlib.sha256).hexdigest()
+                    headers["X-LocalPlay-Signature"] = f"sha256={signature}"
                 attempt_started = time.perf_counter()
                 try:
                     response = client.post(config.REVELRY_CALLBACK_URL, content=raw, headers=headers)

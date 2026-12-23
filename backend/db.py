@@ -355,6 +355,9 @@ def _migrate_integration_resource_clocks() -> None:
         occurred_at_us INTEGER NOT NULL CHECK(occurred_at_us > 0),
         PRIMARY KEY(content_type, content_id)
     )""")
+    tombstone_columns = {row["name"] for row in conn.execute("PRAGMA table_info(integration_content_tombstones)")}
+    if "external_owner_scope" not in tombstone_columns:
+        conn.execute("ALTER TABLE integration_content_tombstones ADD COLUMN external_owner_scope TEXT")
     # SQLite's built-in clock keeps triggers usable by a rollback binary which
     # never registered a Python function. Millisecond ties advance by one µs.
     clock = "CAST((julianday('now') - 2440587.5) * 86400000000 AS INTEGER)"
@@ -384,14 +387,19 @@ def _migrate_integration_resource_clocks() -> None:
                 END""")
         if kind != "session":
             next_clock = f"MAX({clock}, COALESCE(OLD.integration_updated_at_us, 0)+1)"
+            owner = "OLD.owner_wallet_id" if kind == "quiz" else "OLD.wallet_id"
+            # Store only an opaque integration party scope, never a user's wallet.
+            scope = f"CASE WHEN {owner} GLOB 'revelry:party:?*' THEN {owner} ELSE NULL END"
+            conn.execute(f"DROP TRIGGER IF EXISTS integration_clock_{table}_delete")
             conn.execute(f"""CREATE TRIGGER IF NOT EXISTS integration_clock_{table}_delete
                 AFTER DELETE ON {table} BEGIN
                   SELECT CASE WHEN {next_clock} > {clock}+300000000
                     THEN RAISE(ABORT, 'integration_clock_ahead') END;
-                  INSERT INTO integration_content_tombstones(content_type,content_id,occurred_at_us)
-                    VALUES('{kind}',OLD.id,{next_clock})
+                  INSERT INTO integration_content_tombstones(content_type,content_id,occurred_at_us,external_owner_scope)
+                    VALUES('{kind}',OLD.id,{next_clock},{scope})
                     ON CONFLICT(content_type,content_id) DO UPDATE
-                      SET occurred_at_us=MAX(excluded.occurred_at_us,occurred_at_us+1);
+                      SET occurred_at_us=MAX(excluded.occurred_at_us,occurred_at_us+1),
+                        external_owner_scope=excluded.external_owner_scope;
                 END""")
     conn.commit()
 
@@ -2037,6 +2045,56 @@ def delete_game_content(owner_wallet_id: str, content_id: str, *, return_snapsho
         raise
 
 
+def get_revelry_content_party_id(content_id: str, *, include_deleted: bool = False) -> Optional[str]:
+    """Resolve legacy service calls from one stored owner, never a caller identity."""
+    conn = _get_conn()
+    pack = conn.execute(
+        "SELECT id,owner_wallet_id,deleted_at FROM custom_quiz_packs WHERE id=?", (content_id,),
+    ).fetchone()
+    game = conn.execute("SELECT id,wallet_id FROM generated_content WHERE id=?", (content_id,)).fetchone()
+    if pack and game:
+        return None
+    if pack:
+        owner = pack["owner_wallet_id"] if include_deleted or pack["deleted_at"] is None else None
+    elif game:
+        owner = game["wallet_id"]
+    elif include_deleted:
+        tombstones = conn.execute(
+            "SELECT external_owner_scope FROM integration_content_tombstones WHERE content_id=? LIMIT 2",
+            (content_id,),
+        ).fetchall()
+        owner = tombstones[0]["external_owner_scope"] if len(tombstones) == 1 else None
+    else:
+        owner = None
+    prefix = "revelry:party:"
+    if not isinstance(owner, str) or not owner.startswith(prefix):
+        return None
+    party_id = owner[len(prefix):]
+    if not party_id or party_id != party_id.strip() or any(ord(char) < 32 or ord(char) == 127 for char in party_id):
+        return None
+    return party_id
+
+
+def get_deleted_integration_content(owner_wallet_id: str, content_id: str) -> Optional[dict]:
+    """Read only ownership-proven deletion clocks; never infer historical owners."""
+    if not owner_wallet_id.startswith("revelry:party:") or len(owner_wallet_id) <= 14:
+        return None
+    conn = _get_conn()
+    pack = conn.execute(
+        "SELECT id,integration_updated_at_us,updated_at FROM custom_quiz_packs "
+        "WHERE id=? AND owner_wallet_id=? AND deleted_at IS NOT NULL",
+        (content_id, owner_wallet_id),
+    ).fetchone()
+    if pack:
+        return dict(pack)
+    tomb = conn.execute(
+        "SELECT content_id AS id,occurred_at_us AS integration_updated_at_us "
+        "FROM integration_content_tombstones WHERE content_id=? AND external_owner_scope=? "
+        "ORDER BY occurred_at_us DESC LIMIT 1", (content_id, owner_wallet_id),
+    ).fetchone()
+    return dict(tomb) if tomb else None
+
+
 def _row_to_host_app_catalog_flag(row) -> dict:
     item = dict(row)
     for key in ("allowlist_party_ids", "allowlist_external_user_ids"):
@@ -2347,6 +2405,8 @@ if config.DB_BACKEND == "supabase":
         "list_game_content",
         "get_game_content",
         "delete_game_content",
+        "get_revelry_content_party_id",
+        "get_deleted_integration_content",
         "create_media_asset",
         "finalize_media_asset",
         "get_media_asset",

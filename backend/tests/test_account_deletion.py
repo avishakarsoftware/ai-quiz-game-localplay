@@ -16,9 +16,11 @@ from fastapi.testclient import TestClient
 import auth
 import config
 import db
+import tokens
 from main import app
 
 client = TestClient(app)
+REAL_GET_WALLET_ID = tokens.get_wallet_id
 
 
 @pytest.fixture(autouse=True)
@@ -162,13 +164,15 @@ class TestDataRemoval:
 class TestNoResurrection:
     """§2 — the whole reason the denylist exists."""
 
-    def test_live_session_token_cannot_resurrect_the_account(self):
+    def test_live_session_token_cannot_resurrect_the_account(self, monkeypatch):
+        # Undo the broad suite's fixed-wallet bypass for the actual auth boundary.
+        monkeypatch.setattr(tokens, "get_wallet_id", REAL_GET_WALLET_ID)
         user_id, _, headers = _signed_in_user(balance=500)
         client.request("DELETE", "/account", json={"confirm": "DELETE"}, headers=headers)
 
         # Same still-valid JWT, used again straight after deletion.
         res = client.get("/tokens/balance", headers=headers)
-        assert res.status_code == 200, "should degrade to guest, not error"
+        assert res.status_code == 401, "deleted account credentials must not select a device wallet"
 
         conn = db._get_conn()
         assert conn.execute("SELECT 1 FROM wallets WHERE id = ?", (user_id,)).fetchone() is None, \

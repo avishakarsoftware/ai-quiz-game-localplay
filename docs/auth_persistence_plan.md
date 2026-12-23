@@ -58,6 +58,31 @@ CREATE TABLE users (
 - `GET /auth/me` — return user profile (delegates to `GET /entitlements/current` for entitlement data)
 - Sign-out is client-side only (clear JWT) — no server state to invalidate
 
+### Account-session expiration boundary (source patch; not deployed)
+
+A nonempty `X-Session-Token` that is invalid, expired, signed by a retired key, or
+belongs to a deleted account returns HTTP 401 with the readable detail
+`Your session has expired. Please sign in again.`
+and the additive, CORS-exposed `X-LocalPlay-Auth-Error: account_session_expired`
+marker (stable code `account_session_expired`, distinct from the message). It must
+not fall back to a device wallet or create/spend/credit wallet state.
+Requests without an account token retain anonymous/device behavior; provider
+sign-in remains available without a valid previous app session.
+
+Current clients expire only the account token/profile when that marker matches
+the token used by the failed request. They do not retry writes as guests, sign out
+for room/bridge 401s or network/5xx failures, or clear the device ID, pending checkout,
+organizer/player recovery or drafts. Explicit user Sign out keeps its existing
+checkout-clearing behavior. Stale failures after a newer sign-in must be ignored.
+Already-open tabs observe shared account-token/profile storage changes, discard
+their previous cached identity immediately, and validate a replacement token with
+request-token/generation guards before displaying its account. Stale profile
+responses cannot overwrite a newer login or resurrect a cleared account.
+Older cached/installed clients receive 401 instead of a different wallet; normal
+reload/re-entry and provider sign-in may be needed. Named installed-build,
+cached-client and retained-wallet qualification remains required before JWT
+rotation; this source patch does not authorize rotation or retire clients.
+
 ### 2a. ID Token Verification (Security)
 
 Token verification must check ALL of the following — not just signature:

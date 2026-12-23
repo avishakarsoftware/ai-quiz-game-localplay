@@ -992,6 +992,41 @@ class TestEndQuestionGuard:
 # ===========================================================================
 
 class TestJoinReconnection:
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("connected", [True, False])
+    @pytest.mark.parametrize("proof", ["", "unowned", None, 123])
+    async def test_retained_seat_without_server_proof_is_not_transferable(self, connected, proof):
+        room = make_room()
+        sm = SocketManager()
+        add_organizer(room, "org-1")
+        room.state = "QUESTION"
+        room.current_question_index = 0
+        if connected:
+            original = add_player(room, "p1", "Alice")
+            room.players["p1"]["score"] = 300
+        else:
+            room.disconnected_players["Alice"] = {
+                "score": 300, "prev_rank": 1, "streak": 1,
+                "avatar": "", "_answered_client_id": "p1",
+            }
+        room.player_tokens.pop("Alice", None)
+        room.answered_players.add("p1")
+        new_ws = MockWebSocket()
+        room.connections["p2"] = new_ws
+        await sm.handle_message(room, "p2", {
+            "type": "JOIN", "nickname": "Alice", "session_token": proof,
+        }, is_organizer=False)
+
+        assert new_ws.last("ERROR") and new_ws.closed
+        assert new_ws.last("RECONNECTED") is None
+        assert "p2" not in room.players and "p2" not in room.answered_players
+        assert "p1" in room.answered_players
+        if connected:
+            assert not original.closed and room.players["p1"]["score"] == 300
+        else:
+            assert room.disconnected_players["Alice"]["score"] == 300
+
     @pytest.mark.asyncio
     async def test_reconnect_from_disconnected_players(self):
         room = make_room()
@@ -1008,8 +1043,9 @@ class TestJoinReconnection:
         }
         new_ws = MockWebSocket()
         room.connections["p2"] = new_ws
+        room.player_tokens["Alice"] = "fixture-proof"
         await sm.handle_message(room, "p2", {
-            "type": "JOIN", "nickname": "Alice", "avatar": ""
+            "type": "JOIN", "session_token": "fixture-proof", "nickname": "Alice", "avatar": ""
         }, is_organizer=False)
 
         assert "p2" in room.players
@@ -1037,8 +1073,9 @@ class TestJoinReconnection:
         }
         new_ws = MockWebSocket()
         room.connections["new-p1"] = new_ws
+        room.player_tokens["Alice"] = "fixture-proof"
         await sm.handle_message(room, "new-p1", {
-            "type": "JOIN", "nickname": "Alice"
+            "type": "JOIN", "session_token": "fixture-proof", "nickname": "Alice"
         }, is_organizer=False)
 
         assert "old-p1" not in room.answered_players
@@ -1055,8 +1092,9 @@ class TestJoinReconnection:
 
         new_ws = MockWebSocket()
         room.connections["p2"] = new_ws
+        room.player_tokens["Alice"] = "fixture-proof"
         await sm.handle_message(room, "p2", {
-            "type": "JOIN", "nickname": "Alice"
+            "type": "JOIN", "session_token": "fixture-proof", "nickname": "Alice"
         }, is_organizer=False)
 
         # Old connection should have been kicked
@@ -1080,8 +1118,9 @@ class TestJoinReconnection:
 
         new_ws = MockWebSocket()
         room.connections["p2"] = new_ws
+        room.player_tokens["Alice"] = "fixture-proof"
         await sm.handle_message(room, "p2", {
-            "type": "JOIN", "nickname": "Alice"
+            "type": "JOIN", "session_token": "fixture-proof", "nickname": "Alice"
         }, is_organizer=False)
 
         assert "p1" not in room.answered_players
@@ -1100,7 +1139,8 @@ class TestJoinReconnection:
         }
         new_ws = MockWebSocket()
         room.connections["p1"] = new_ws
-        await sm.handle_message(room, "p1", {"type": "JOIN", "nickname": "Alice"}, is_organizer=False)
+        room.player_tokens["Alice"] = "fixture-proof"
+        await sm.handle_message(room, "p1", {"type": "JOIN", "session_token": "fixture-proof", "nickname": "Alice"}, is_organizer=False)
 
         reconnected = new_ws.last("RECONNECTED")
         assert "question" in reconnected

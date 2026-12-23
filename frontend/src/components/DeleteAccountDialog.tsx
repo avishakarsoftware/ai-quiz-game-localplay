@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { apiUrl, apiHeaders } from '../utils/api';
+import { apiFetch, apiHeaders } from '../utils/api';
 
 interface DeleteAccountDialogProps {
     /** Called after the account is deleted, so the caller can sign out + refresh. */
@@ -28,7 +28,7 @@ export default function DeleteAccountDialog({ onDeleted, onClose }: DeleteAccoun
         mountedRef.current = true;
         (async () => {
             try {
-                const res = await fetch(apiUrl('/tokens/balance'), { headers: apiHeaders() });
+                const res = await apiFetch('/tokens/balance', { headers: apiHeaders() });
                 const data = res.ok ? await res.json() : null;
                 if (!mountedRef.current) return;
                 setBalance(typeof data?.balance === 'number' ? data.balance : null);
@@ -48,7 +48,7 @@ export default function DeleteAccountDialog({ onDeleted, onClose }: DeleteAccoun
         setBusy(true);
         setError('');
         try {
-            const res = await fetch(apiUrl('/account'), {
+            const res = await apiFetch('/account', {
                 method: 'DELETE',
                 headers: { ...apiHeaders(), 'Content-Type': 'application/json' },
                 body: JSON.stringify({ confirm: 'DELETE' }),

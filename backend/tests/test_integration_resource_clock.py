@@ -53,6 +53,41 @@ def emit_content(snapshot, event_type="content.updated"):
     }))
 
 
+def test_revelry_lobby_callback_and_poll_share_durable_activity(monkeypatch, capture_callbacks):
+    session = create_session()
+    assert session["last_activity_at"] and session["integration_updated_at_us"]
+    room = SimpleNamespace(state="LOBBY", last_activity=session["last_activity_at"] + 2)
+    monkeypatch.setitem(socket_manager.rooms, session["room_code"], room)
+    formatted = main._format_session(session)
+    asyncio.run(main._send_revelry_callback("session.created", {
+        "external_container_id": PARTY, "session": formatted,
+    }))
+    created = capture_callbacks[0]["body"]
+    room.last_activity += 4
+    polled = main._format_session(session)
+    assert polled["updated_at"] == created["occurred_at"]
+    assert polled["last_activity_at"] == created["payload"]["last_activity_at"] == main._iso(session["last_activity_at"])
+    assert polled["status"] == "lobby" and polled["joinable"]
+    updated = db.update_game_session(session["id"], {"last_activity_at": room.last_activity})
+    changed = main._format_session(updated)
+    assert changed["updated_at"] > polled["updated_at"]
+    assert changed["last_activity_at"] == main._iso(room.last_activity)
+
+
+def test_room_heartbeat_does_not_change_versioned_activity_or_hide_live_state(monkeypatch):
+    room = SimpleNamespace(state="PODIUM", last_activity=150)
+    monkeypatch.setitem(socket_manager.rooms, "CLOCK", room)
+    row = dict(id="fake", host_app="revelry", status="active", room_code="CLOCK",
+               updated_at=125, last_activity_at=120, joinable=True)
+    formatted = main._format_session(row)
+    assert formatted["status"] == "complete" and not formatted["joinable"]
+    assert formatted["last_activity_at"] == main._iso(120)
+    assert main._format_session(dict(row, last_activity_at=None))["last_activity_at"] is None
+    assert main._format_session(dict(row, updated_at=None))["last_activity_at"] == main._iso(150)
+    assert main._format_session(dict(row, host_app="other"))["last_activity_at"] == main._iso(150)
+    assert main._format_session(dict(row, status="cancelled"))["last_activity_at"] == main._iso(120)
+
+
 def create_session():
     return db.create_game_session({
         "id": "provider-clock-session", "host_app": "revelry", "external_container_id": PARTY,
@@ -131,7 +166,8 @@ def test_delete_returns_exact_durable_later_clock_and_retains_no_personal_data(q
     emit_content(deleted, "content.deleted")
     assert capture_callbacks[0]["body"]["occurred_at"] == resource_updated_at(deleted)
     tombstones = [dict(row) for row in db._get_conn().execute("SELECT * FROM integration_content_tombstones")]
-    assert all(set(row) == {"content_type", "content_id", "occurred_at_us"} for row in tombstones)
+    assert all(set(row) == {"content_type", "content_id", "occurred_at_us", "external_owner_scope"} for row in tombstones)
+    assert all(row["external_owner_scope"] is None for row in tombstones)
     assert "private-owner" not in json.dumps(tombstones) and "Private" not in json.dumps(tombstones)
 
 

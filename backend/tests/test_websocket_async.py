@@ -420,3 +420,43 @@ class TestBonusSplashDelay:
                     await recv_until(p_ws, "QUESTION_OVER")
 
                 assert found_bonus, "No bonus question found in 5-question quiz (expected at least 1)"
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disconnect",[True,False])
+async def test_two_seat_quiz_reclaim(server_port,disconnect):
+    code,org = await create_room(server_port, seed_quiz(1),time_limit=50)
+    conn=lambda cid:websockets.connect(ws_url(server_port,code,cid))
+    async with org_ws_connect(server_port,code,org) as host,conn("first") as a,conn("other") as b:
+        await recv_until(host,"ROOM_CREATED")
+        for ws,n in [(a,"Alice"),(b,"Bob")]:
+            await send_json(ws,dict(type="JOIN",nickname=n))
+            proof=(await recv_until(ws,"JOINED_ROOM"))["session_token"]
+            assert proof
+            if n=="Alice":owner=proof
+            await recv_until(host,"PLAYER_JOINED")
+        await send_json(host,dict(type="START_GAME"))
+        await recv_until(host,"GAME_STARTING")
+        await send_json(host,dict(type="NEXT_QUESTION"))
+        for ws in [a,b]:await recv_until(ws,"QUESTION")
+        await send_json(a,dict(type="ANSWER",answer_index=0))
+        correct=await recv_until(a,"ANSWER_RESULT")
+        assert correct["correct"] and correct["points"]>0
+        if disconnect:
+            await a.close()
+            await recv_until(host,"PLAYER_DISCONNECTED",timeout=6)
+        async with conn("unproven") as x:
+            await send_json(x,dict(type="JOIN",nickname="Alice"))
+            assert (await recv_until(x,"ERROR"))["message"]=="Nickname is taken"
+        async with conn("restored") as r:
+            await send_json(r,dict(type="JOIN",nickname="Alice",session_token=owner))
+            state=await recv_until(r,"RECONNECTED")
+            assert state["has_answered"] and state["score"]==correct["points"]
+            assert "answer_index" not in state["question"]
+            if not disconnect:await recv_until(a,"KICKED")
+            await send_json(b,dict(type="ANSWER",answer_index=1))
+            assert not (await recv_until(b,"ANSWER_RESULT"))["correct"]
+            await recv_until(host,"QUESTION_OVER")
+            await send_json(host,dict(type="NEXT_QUESTION"))
+            for ws in [host,r,b]:
+                scores=(await recv_until(ws,"PODIUM"))["leaderboard"]
+                assert [(s["nickname"],s["score"]) for s in scores]==[("Alice",correct["points"]),("Bob",0)]

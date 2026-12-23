@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { apiUrl, apiHeaders } from '../utils/api';
+import { apiFetch, apiHeaders } from '../utils/api';
 import { getDeviceId, setCheckoutPending, clearCheckoutPending } from '../utils/storage';
 import { getPlatform } from '../utils/platform';
 import { isIAPConfigured, getNativePrices, buySparksNative } from '../utils/iap';
@@ -47,7 +47,7 @@ export default function SparkPurchaseModal({ onSuccess, onClose }: SparkPurchase
         if (nativeReady) getNativePrices().then((p) => { if (mountedRef.current) setPrices(p); });
         (async () => {
             try {
-                const res = await fetch(apiUrl('/tokens/balance'), { headers: apiHeaders() });
+                const res = await apiFetch('/tokens/balance', { headers: apiHeaders() });
                 if (!res.ok) return;
                 const data = await res.json();
                 if (mountedRef.current && typeof data.balance === 'number' && typeof data.max_balance === 'number') {
@@ -77,7 +77,7 @@ export default function SparkPurchaseModal({ onSuccess, onClose }: SparkPurchase
 
     const fetchBalance = async (): Promise<number | null> => {
         try {
-            const res = await fetch(apiUrl('/tokens/balance'), { headers: apiHeaders() });
+            const res = await apiFetch('/tokens/balance', { headers: apiHeaders() });
             if (!res.ok) return null;
             const data = await res.json();
             return typeof data.balance === 'number' ? data.balance : null;
@@ -90,7 +90,7 @@ export default function SparkPurchaseModal({ onSuccess, onClose }: SparkPurchase
         setError('');
         setBusySku(sku);
         try {
-            const res = await fetch(apiUrl('/checkout/create'), {
+            const res = await apiFetch('/checkout/create', {
                 method: 'POST',
                 headers: apiHeaders(),
                 body: JSON.stringify({ device_id: getDeviceId(), sku }),
@@ -121,7 +121,7 @@ export default function SparkPurchaseModal({ onSuccess, onClose }: SparkPurchase
                     return;
                 }
                 try {
-                    const tokenRes = await fetch(apiUrl('/checkout/token'), { headers: apiHeaders() });
+                    const tokenRes = await apiFetch('/checkout/token', { headers: apiHeaders() });
                     if (tokenRes.ok) {
                         const data = await tokenRes.json();
                         clearCheckoutPending();

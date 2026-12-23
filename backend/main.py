@@ -1119,6 +1119,9 @@ async def generate_quiz(request: QuizRequest, req: Request):
     device_id = tokens.get_device_id(req)
     if not device_id:
         raise HTTPException(status_code=400, detail="X-Device-Id header is required")
+    wallet_id = tokens.get_wallet_id(req)
+    if not wallet_id:
+        raise HTTPException(status_code=400, detail="X-Device-Id header is required")
     idem_key = tokens.get_idempotency_key(req)
 
     # Idempotency: return cached result if this request was already processed.
@@ -1134,10 +1137,7 @@ async def generate_quiz(request: QuizRequest, req: Request):
                 detail="Request was already processed, but the generated quiz is no longer available. Please start a new request.",
             )
 
-    # Resolve wallet and check token balance
-    wallet_id = tokens.get_wallet_id(req)
-    if not wallet_id:
-        raise HTTPException(status_code=400, detail="X-Device-Id header is required")
+    # Check token balance after the identity-bound replay lookup
     tokens.ensure_wallet(wallet_id)
     if not tokens.can_generate(wallet_id):
         raise HTTPException(status_code=402, detail=f"You need {config.COST_GENERATE} token to generate. Buy tokens or watch an ad!")
@@ -2385,24 +2385,20 @@ async def _send_revelry_callback(event_type: str, payload: dict[str, Any]) -> No
     body["payload"] = {k: v for k, v in body["payload"].items() if v is not None}
     body = {k: v for k, v in body.items() if v is not None}
     raw = json.dumps(body, separators=(",", ":")).encode()
-    timestamp = str(int(time.time()))
-    signature = ""
     signing_secret = _callback_signing_secret()
-    if signing_secret:
-        signature = hmac.new(
-            signing_secret.encode(),
-            f"{timestamp}.".encode() + raw,
-            hashlib.sha256,
-        ).hexdigest()
-    headers = {
-        "Content-Type": "application/json",
-        "X-LocalPlay-Event-Id": body["event_id"],
-        "X-LocalPlay-Timestamp": timestamp,
-    }
-    if signature:
-        headers["X-LocalPlay-Signature"] = f"sha256={signature}"
     async with httpx.AsyncClient(timeout=5.0) as client:
         for attempt in range(3):
+            # Authentication describes this delivery attempt, not the resource
+            # mutation. Keep the exact event bytes/identity frozen across retries.
+            timestamp = str(int(time.time()))
+            headers = {
+                "Content-Type": "application/json",
+                "X-LocalPlay-Event-Id": body["event_id"],
+                "X-LocalPlay-Timestamp": timestamp,
+            }
+            if signing_secret:
+                signature = hmac.new(signing_secret.encode(), f"{timestamp}.".encode() + raw, hashlib.sha256).hexdigest()
+                headers["X-LocalPlay-Signature"] = f"sha256={signature}"
             attempt_started = time.perf_counter()
             try:
                 response = await client.post(config.REVELRY_CALLBACK_URL, content=raw, headers=headers)
@@ -2579,7 +2575,10 @@ def _format_session(session: dict) -> dict:
     joinable = bool(session.get("joinable", True))
     last_activity_at = session.get("last_activity_at")
     if room and status not in ("complete", "expired", "cancelled", "superseded"):
-        last_activity_at = int(room.last_activity)
+        # A room heartbeat is not a new durable session version. The
+        # creation callback and a later poll must agree at one clock.
+        if session.get("host_app") != "revelry" or not resource_updated_at(session):
+            last_activity_at = int(room.last_activity)
         if room.state == "LOBBY":
             status = "lobby"
         elif room.state == "PODIUM":
@@ -3378,6 +3377,26 @@ async def create_revelry_content(request: RevelryContentSaveRequest, req: Reques
     return response
 
 
+def _legacy_revelry_content_context(
+    req: Request, content_id: str, external_container_type: str, *, include_deleted: bool = False,
+) -> Optional[RevelryExternalContext]:
+    """Recover omitted party scope only for the exact service bearer and stored owner."""
+    if req is None:
+        return None
+    bearer = (req.headers.get("authorization") or "").strip()
+    token = bearer[7:].strip() if bearer.lower().startswith("bearer ") else ""
+    secret = config.REVELRY_INTEGRATION_SECRET
+    if not (secret and token and hmac.compare_digest(token.encode(), secret.encode())):
+        return None
+    _require_revelry_service_auth(req)
+    if external_container_type != "party":
+        raise HTTPException(status_code=403, detail="Content requires a Revelry party context")
+    party_id = db.get_revelry_content_party_id(content_id, include_deleted=include_deleted)
+    if not party_id:
+        raise HTTPException(status_code=404, detail="Content not found")
+    return RevelryExternalContext(external_container_id=party_id, external_container_type="party")
+
+
 @app.get("/integrations/revelry/content/{content_id}")
 async def get_revelry_content(
     content_id: str,
@@ -3389,14 +3408,32 @@ async def get_revelry_content(
     request_context = RevelryExternalContext(
         external_container_id=external_container_id,
         external_container_type=external_container_type,
-    ) if external_container_id else None
+    ) if external_container_id else _legacy_revelry_content_context(
+        req, content_id, external_container_type, include_deleted=True,
+    )
     context, _actor, claims = _require_authoring_or_service(req, request_context)
+    if context.host_app != "revelry" or context.external_container_type != "party":
+        raise HTTPException(status_code=403, detail="Content requires a Revelry party context")
     if claims and claims.get("content_id") and claims.get("content_id") != content_id:
         raise HTTPException(status_code=403, detail="content_id does not match authoring token")
     pack = db.get_quiz_pack(_revelry_party_wallet_id(context.external_container_id), content_id)
     wallet_id = _revelry_party_wallet_id(context.external_container_id)
     content = pack or db.get_game_content(wallet_id, content_id)
     if not content:
+        # Recovery is a service-to-service contract. Preserve authoring clients'
+        # existing 404 behavior, instead of returning 200 without an editor payload.
+        deleted = db.get_deleted_integration_content(wallet_id, content_id) if not claims else None
+        if deleted:
+            summary = {
+                "localplay_content_id": content_id,
+                "host_app": "revelry",
+                "external_container_type": "party",
+                "external_container_id": context.external_container_id,
+                "status": "deleted_by_host",
+                "updated_at": resource_updated_at(deleted),
+            }
+            # Even include_payload=true never returns deleted questions/prompts.
+            return {**summary, "content": summary}
         raise HTTPException(status_code=404, detail="Content not found")
     summary = _prepared_content_summary(content)
     response = {**summary, "content": summary, "localplay_content_id": content["id"]}
@@ -3424,8 +3461,10 @@ async def delete_revelry_content(
     request_context = RevelryExternalContext(
         external_container_id=external_container_id,
         external_container_type=external_container_type,
-    ) if external_container_id else None
+    ) if external_container_id else _legacy_revelry_content_context(req, content_id, external_container_type)
     context, actor, claims = _require_authoring_or_service(req, request_context)
+    if context.host_app != "revelry" or context.external_container_type != "party":
+        raise HTTPException(status_code=403, detail="Content requires a Revelry party context")
     if claims and claims.get("content_id") and claims.get("content_id") != content_id:
         raise HTTPException(status_code=403, detail="content_id does not match authoring token")
     if claims:
@@ -4248,6 +4287,9 @@ async def generate_mlt(request: MLTRequest, req: Request):
     device_id = tokens.get_device_id(req)
     if not device_id:
         raise HTTPException(status_code=400, detail="X-Device-Id header is required")
+    wallet_id = tokens.get_wallet_id(req)
+    if not wallet_id:
+        raise HTTPException(status_code=400, detail="X-Device-Id header is required")
     idem_key = tokens.get_idempotency_key(req)
 
     # Idempotency: return cached result if this request was already processed.
@@ -4263,10 +4305,7 @@ async def generate_mlt(request: MLTRequest, req: Request):
                 detail="Request was already processed, but the generated game is no longer available. Please start a new request.",
             )
 
-    # Resolve wallet and check token balance
-    wallet_id = tokens.get_wallet_id(req)
-    if not wallet_id:
-        raise HTTPException(status_code=400, detail="X-Device-Id header is required")
+    # Check token balance after the identity-bound replay lookup
     tokens.ensure_wallet(wallet_id)
     if not tokens.can_generate(wallet_id):
         raise HTTPException(status_code=402, detail=f"You need {config.COST_GENERATE} token to generate. Buy tokens or watch an ad!")
@@ -4457,6 +4496,9 @@ async def generate_drawing(request: DrawingRequest, req: Request):
     device_id = tokens.get_device_id(req)
     if not device_id:
         raise HTTPException(status_code=400, detail="X-Device-Id header is required")
+    wallet_id = tokens.get_wallet_id(req)
+    if not wallet_id:
+        raise HTTPException(status_code=400, detail="X-Device-Id header is required")
     idem_key = tokens.get_idempotency_key(req)
 
     if idem_key:
@@ -4468,10 +4510,6 @@ async def generate_drawing(request: DrawingRequest, req: Request):
                 status_code=409,
                 detail="Request was already processed, but the generated drawing game is no longer available. Please start a new request.",
             )
-
-    wallet_id = tokens.get_wallet_id(req)
-    if not wallet_id:
-        raise HTTPException(status_code=400, detail="X-Device-Id header is required")
     tokens.ensure_wallet(wallet_id)
     if not tokens.can_generate(wallet_id):
         raise HTTPException(status_code=402, detail=f"You need {config.COST_GENERATE} token to generate. Buy tokens or watch an ad!")
@@ -4690,6 +4728,9 @@ async def generate_who_am_i(request: WhoAmIGenerateRequest, req: Request):
     device_id = tokens.get_device_id(req)
     if not device_id:
         raise HTTPException(status_code=400, detail="X-Device-Id header is required")
+    wallet_id = tokens.get_wallet_id(req)
+    if not wallet_id:
+        raise HTTPException(status_code=400, detail="X-Device-Id header is required")
     idem_key = tokens.get_idempotency_key(req)
     if idem_key:
         cached_id = db.check_idempotency(idem_key, device_id)
@@ -4697,9 +4738,6 @@ async def generate_who_am_i(request: WhoAmIGenerateRequest, req: Request):
             if cached_id in who_am_i_games:
                 return {"who_am_i_id": cached_id, "game": who_am_i_games[cached_id]}
             raise HTTPException(status_code=409, detail="Request was already processed, but the generated game is no longer available. Please start a new request.")
-    wallet_id = tokens.get_wallet_id(req)
-    if not wallet_id:
-        raise HTTPException(status_code=400, detail="X-Device-Id header is required")
     tokens.ensure_wallet(wallet_id)
     if not tokens.can_generate(wallet_id):
         raise HTTPException(status_code=402, detail=f"You need {config.COST_GENERATE} token to generate.")
@@ -4889,6 +4927,9 @@ async def generate_chit_pull(request: ChitPullGenerateRequest, req: Request):
     device_id = tokens.get_device_id(req)
     if not device_id:
         raise HTTPException(status_code=400, detail="X-Device-Id header is required")
+    wallet_id = tokens.get_wallet_id(req)
+    if not wallet_id:
+        raise HTTPException(status_code=400, detail="X-Device-Id header is required")
     idem_key = tokens.get_idempotency_key(req)
     if idem_key:
         cached_id = db.check_idempotency(idem_key, device_id)
@@ -4896,9 +4937,6 @@ async def generate_chit_pull(request: ChitPullGenerateRequest, req: Request):
             if cached_id in chit_pull_games:
                 return {"chit_pull_id": cached_id, "game": chit_pull_games[cached_id]}
             raise HTTPException(status_code=409, detail="Request was already processed, but the generated game is no longer available. Please start a new request.")
-    wallet_id = tokens.get_wallet_id(req)
-    if not wallet_id:
-        raise HTTPException(status_code=400, detail="X-Device-Id header is required")
     tokens.ensure_wallet(wallet_id)
     if not tokens.can_generate(wallet_id):
         raise HTTPException(status_code=402, detail=f"You need {config.COST_GENERATE} token to generate.")
@@ -5113,6 +5151,9 @@ async def generate_party_quests(request: PartyQuestsGenerateRequest, req: Reques
     device_id = tokens.get_device_id(req)
     if not device_id:
         raise HTTPException(status_code=400, detail="X-Device-Id header is required")
+    wallet_id = tokens.get_wallet_id(req)
+    if not wallet_id:
+        raise HTTPException(status_code=400, detail="X-Device-Id header is required")
     idem_key = tokens.get_idempotency_key(req)
     if idem_key:
         cached_id = db.check_idempotency(idem_key, device_id)
@@ -5120,9 +5161,6 @@ async def generate_party_quests(request: PartyQuestsGenerateRequest, req: Reques
             if cached_id in party_quests_generations:
                 return {"party_quests_id": cached_id, "game": party_quests_generations[cached_id]}
             raise HTTPException(status_code=409, detail="Request was already processed, but the generated quest deck is no longer available. Please start a new request.")
-    wallet_id = tokens.get_wallet_id(req)
-    if not wallet_id:
-        raise HTTPException(status_code=400, detail="X-Device-Id header is required")
     tokens.ensure_wallet(wallet_id)
     if not tokens.can_generate(wallet_id):
         raise HTTPException(status_code=402, detail=f"You need {config.COST_GENERATE} token to generate.")
@@ -5356,6 +5394,9 @@ async def generate_bingo(request: BingoGenerateRequest, req: Request):
     device_id = tokens.get_device_id(req)
     if not device_id:
         raise HTTPException(status_code=400, detail="X-Device-Id header is required")
+    wallet_id = tokens.get_wallet_id(req)
+    if not wallet_id:
+        raise HTTPException(status_code=400, detail="X-Device-Id header is required")
     idem_key = tokens.get_idempotency_key(req)
     if idem_key:
         cached_id = db.check_idempotency(idem_key, device_id)
@@ -5363,10 +5404,6 @@ async def generate_bingo(request: BingoGenerateRequest, req: Request):
             if cached_id in bingo_games:
                 return {"bingo_id": cached_id, "game": bingo_games[cached_id]}
             raise HTTPException(status_code=409, detail="Request was already processed, but the generated Bingo game is no longer available. Please start a new request.")
-
-    wallet_id = tokens.get_wallet_id(req)
-    if not wallet_id:
-        raise HTTPException(status_code=400, detail="X-Device-Id header is required")
     tokens.ensure_wallet(wallet_id)
     if not tokens.can_generate(wallet_id):
         raise HTTPException(status_code=402, detail=f"You need {config.COST_GENERATE} token to generate. Buy tokens or watch an ad!")
@@ -5632,6 +5669,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Content-Type", "Authorization", "X-Device-Id", "X-Platform", "X-App-Version", "X-Build", "X-Idempotency-Key", "Idempotency-Key", "X-Session-Token"],
+    expose_headers=[auth.SESSION_ERROR_HEADER],
 )
 
 # Share allowed origins with WebSocket manager for origin validation
@@ -5706,8 +5744,8 @@ async def delete_account(request: DeleteAccountRequest, req: Request):
 
     session = auth.get_session_from_request(req)
     if not session:
-        # Also covers a session for an already-deleted account: get_session_from_request
-        # returns None for those, so a retry with a stale token reads as signed-out.
+        # Invalid/deleted account credentials are rejected by get_session_from_request;
+        # only requests without an account credential reach this signed-out branch.
         raise HTTPException(status_code=401, detail="Not signed in")
 
     # Second gate: an explicit confirmation string, so a stray or malformed DELETE cannot
@@ -6101,6 +6139,7 @@ async def revenuecat_webhook(req: Request):
 @app.get("/checkout/token")
 async def get_checkout_token(req: Request):
     """Poll for checkout completion — returns token credit notification."""
+    auth.get_session_from_request(req)  # Reject supplied invalid account credentials before consuming notices.
     device_id = tokens.get_device_id(req)
     if not device_id:
         raise HTTPException(status_code=400, detail="X-Device-Id header is required")

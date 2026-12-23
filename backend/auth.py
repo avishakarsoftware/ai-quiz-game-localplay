@@ -7,12 +7,16 @@ from typing import Optional
 import jwt
 import httpx
 from jwt import PyJWKClient
-from fastapi import Request
+from fastapi import HTTPException, Request
 
 import config
 import db
 
 logger = logging.getLogger(__name__)
+
+SESSION_EXPIRED_DETAIL = "Your session has expired. Please sign in again."
+SESSION_EXPIRED_CODE = "account_session_expired"
+SESSION_ERROR_HEADER = "X-LocalPlay-Auth-Error"
 
 # --- Apple JWKS caching ---
 _apple_jwks_client: Optional[PyJWKClient] = None
@@ -133,15 +137,18 @@ def verify_session_token(token: str) -> Optional[dict]:
 def get_session_from_request(req: Request) -> Optional[dict]:
     """Extract and verify session token from X-Session-Token header.
     Returns {"user_id", "device_id"} or None."""
-    token = (req.headers.get("X-Session-Token") or "").strip()
-    if not token:
+    supplied_token = req.headers.get("X-Session-Token")
+    if not supplied_token:
         return None
-    session = verify_session_token(token)
-    # Session tokens are stateless JWTs with no revocation list of their own, so a token minted
-    # before deletion still verifies fine. Treat a deleted user's session as signed-out: the
-    # request then falls back to guest/device behaviour instead of resurrecting the account.
-    if session and db.is_account_deleted(session.get("user_id", "")):
-        return None
+    session = verify_session_token(supplied_token.strip())
+    # A supplied account credential must never silently select a different (device) wallet.
+    # This also rejects stateless JWTs for deleted accounts before any wallet side effects.
+    if not session or db.is_account_deleted(session["user_id"]):
+        raise HTTPException(
+            status_code=401,
+            detail=SESSION_EXPIRED_DETAIL,
+            headers={SESSION_ERROR_HEADER: SESSION_EXPIRED_CODE},
+        )
     return session
 
 

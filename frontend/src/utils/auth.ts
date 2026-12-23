@@ -43,13 +43,15 @@ export async function signInWithBackend(provider: 'google' | 'apple', idToken: s
     return data;
 }
 
-export async function fetchUserProfile(): Promise<FetchUserProfileResult> {
+export async function fetchUserProfile(sessionToken?: string): Promise<FetchUserProfileResult> {
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     try {
         const controller = new AbortController();
         timeoutId = setTimeout(() => controller.abort(), 15000);
+        const headers = apiHeaders();
+        if (sessionToken !== undefined) headers['X-Session-Token'] = sessionToken;
         const res = await fetch(apiUrl('/auth/me'), {
-            headers: apiHeaders(),
+            headers,
             signal: controller.signal,
         });
         if (res.status === 401 || res.status === 403 || res.status === 410) return { unauthorized: true };
