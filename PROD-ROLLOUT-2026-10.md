@@ -1,5 +1,9 @@
 # October 2026 release candidate promotion plan
 
+For December source reconciliation, exact candidate and current blockers use
+[the December 23 preparation packet](PROD-PREPARATION-2026-12-23.md). This October
+plan and its authorization/qualification entries remain dated historical evidence.
+
 Saved 2026-10-03; publication record updated 2026-10-04. **Status: LocalPlay maintenance candidate qualified in gamma; both scoped Revelry maintenance branches published. Separate Revelry deployment approval and live qualification remain pending. Production has not yet been changed.**
 This runbook covers qualification and later promotion of LocalPlay's reviewed backend, bundled
 SPA, two persistence migrations, public IONOS web bundle, and Revelry integration. The human release owner authorized review, necessary fixes, commit/push and deployment through

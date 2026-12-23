@@ -3,6 +3,30 @@
 Status: **Active test architecture (source reconciled 2026-10-10; historical release counts preserved).** Owner: Avi.
 Goal: Avi can run one command against **prod** at any time and get a trustworthy regression report.
 
+## December 23 production-candidate qualification
+
+[The December evidence ledger](RELEASE-EVIDENCE-2026-12.md) records the exact
+source/image and overlapping selections. The normal broad backend lane uses
+isolated SQLite; the opted-in PostgREST lane uses only named disposable local
+containers. The explicit network-none ownership fixture proves both prefixes,
+nullable-column upgrade, old writers, rollback and unrelated sentinel/ACL
+preservation. Missing hosted migration-frontier evidence is still a release gate.
+
+`test_revelry_production_compatibility.py` checks legacy bearer-only service
+requests while preserving authoring/explicit-party guards and adapter failure
+propagation. `test_revelry_production_consumer_pair.py` additionally executes
+hash-pinned selected `e8b97eca` source with synthetic transport/storage when
+`REVELRY_PRODUCTION_CONSUMER_FIXTURE_DIR` names the independently prepared local
+fixture. Its three default skips do not certify the production pair. The test
+characterizes the receiver's preclaim/duplicate failure, not a fix or full-app pass.
+
+Keep current frontend source tests/build, exact retained serving bytes, physical
+clients and hosted qualification separate. The qualification builder checks all
+packaged source and 46 static hashes and never deploys/publishes. A new candidate
+requires fresh gamma acceptance; health/static delivery does not attest VM code.
+No gamma database backup, shared login or hosted SQL is needed for these local
+checks. Production recovery prerequisites remain in the preparation packet.
+
 ## Local source reconciliation — October 10, 2026
 
 This document mixes active test contracts, built runners and dated measurements. The source

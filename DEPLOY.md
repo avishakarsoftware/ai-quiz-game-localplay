@@ -1,5 +1,18 @@
 # Revelry Games / LocalPlay — Production Deployment Guide
 
+## December 23 preparation — no production cutover
+
+The [current production preparation packet](PROD-PREPARATION-2026-12-23.md)
+reconciles the December 22 gamma image's extra repairs with newer LocalPlay
+source. Its exact source and local qualification image are frozen and tested;
+production remains **NO-GO**. Revelry deployment/configuration and shared
+infrastructure/databases were not changed. The historical ledgers below retain
+their dates. Fresh public gamma assets match all 45 HTTP-safe paths of the
+46-file tested tree; a new VM image/source attestation and production rollback
+capture remain blocked by the unavailable existing SSH route. See
+[December evidence](RELEASE-EVIDENCE-2026-12.md). Do not infer production promotion
+from this preparation or from the earlier key-only recovery.
+
 ## Latest verified operation — November 27, 2026 PST
 
 AI quiz generation is restored in gamma and production after a **credential-only**

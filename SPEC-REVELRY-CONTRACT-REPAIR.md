@@ -1,7 +1,9 @@
 # Revelry–LocalPlay Contract Repair
 
-Updated: October 10, 2026. Status: implemented and qualified locally; hosted and
-native admission remains open. This is not deployment or database-apply authorization.
+Updated: December 23, 2026. Status: reconciled production-preparation candidate;
+hosted gamma requalification, production and native admission remain open. See
+[the exact packet](PROD-PREPARATION-2026-12-23.md). This is not deployment or
+database-apply authorization. The October audit background below is historical.
 
 The audit began with LocalPlay's reconciled working tree on `3a6af36b` and Revelry
 `main` on `e6371bce`. Revelry advanced to `a1f78702` through unrelated cover/prepared
@@ -29,10 +31,21 @@ atomic admission remains governed by `SPEC-LOCALPLAY-CALLBACK-RECOVERY.md`.
 
 ## Content ownership and authoring returns
 
-- Every service content GET/DELETE includes the known party's
+- New service content GET/DELETE callers include the known party's
   `external_container_id` and `external_container_type=party`. Thread that party
-  through authoring returns, prepared pointers, callback enrichment, legacy
-  reconciliation, and cleanup. LocalPlay's owner-scoped validation stays intact.
+  through authoring returns, prepared pointers, callback enrichment,
+  reconciliation and cleanup. For the deployed `e8b97eca` caller only the two
+  content endpoints support omitted-party compatibility: independently validate
+  the exact service bearer, then derive a party from unique durable resource
+  ownership `revelry:party:<opaque-id>`. Never infer it from a return URL or a
+  client-claimed identity. Public wallets, malformed scope and ambiguous IDs
+  fail closed. Authoring JWT and explicit-party checks remain intact.
+- Service deleted-content GET requires durable matching owner/clock proof and
+  returns sparse `deleted_by_host` metadata, even when payload is requested.
+  Authoring clients keep their 404 behavior; historical ownerless tombstones
+  cannot authorize recovery. Only opaque Revelry party scope may be retained;
+  personal wallets, titles, payloads and media remain excluded. Production's
+  exact schema prerequisite/frontier must be verified before promotion.
 - Structured postMessage content remains authoritative. Merge missing draft/setup
   correlation from its trusted return URL only when content identity agrees;
   never replace explicit correlation with another same-party tab's storage.
@@ -66,9 +79,11 @@ atomic admission remains governed by `SPEC-LOCALPLAY-CALLBACK-RECOVERY.md`.
   `max(database wall time in microseconds, previous clock + 1)` atomically and
   ignore or reject caller clock overrides. SQLite triggers use built-in SQL functions so
   existing binaries can continue writing after migration.
-- A small environment-scoped content deletion tombstone stores only resource
-  type, opaque ID, and deletion clock for physically removed content. It cannot
-  hold owner identity, content, credentials, media bytes, or financial data.
+- A small environment-scoped content deletion tombstone stores resource type,
+  opaque ID and deletion clock. The December ownership extension additionally
+  permits only opaque Revelry party scope for service recovery. Personal wallet
+  identity, actors, content, credentials, media and financial data are excluded;
+  historical NULL scope is not backfilled.
 - Return the clock together with the exact committed resource payload. Callback
   `occurred_at`, session polling `updated_at`, and prepared metadata `updated_at`
   use that same clock. Delivery time is not a resource revision. Two same-second
@@ -78,8 +93,10 @@ atomic admission remains governed by `SPEC-LOCALPLAY-CALLBACK-RECOVERY.md`.
   templates. Do not backfill historical rows or apply full bootstrap SQL remotely.
   Trigger scope, privileges, existing-code compatibility, owner isolation, delete
   ordering, and transaction rollback require disposable-database verification.
-- Revelry atomic flags stay disabled. New schema alone does not qualify provider
-  retry, inbox replay, actual PostgREST deadlines, gamma, or compatible rollback.
+- Do not change Revelry atomic flags as part of this LocalPlay preparation.
+  The October disabled-flag observation is historical; current peer evidence
+  governs actual states. Schema alone does not qualify callback retry, inbox
+  replay, PostgREST deadlines, gamma or compatible production rollback.
 
 ## Bounded workspace reconciliation
 

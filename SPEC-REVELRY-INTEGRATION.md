@@ -1,5 +1,43 @@
 # LocalPlay Revelry Integration Spec
 
+## December 23 candidate reconciliation
+
+The [production preparation packet](PROD-PREPARATION-2026-12-23.md) binds the
+reconciled source, the preserved static artifact and the actual older Revelry
+production consumer. The December 22 gamma image includes additional reclaim,
+activity, retry-authentication and owner-proven deletion behavior beyond its
+archived source ref. Those repairs are carried forward with newer work; the
+candidate differs and requires fresh gamma qualification before production.
+No Revelry deployment/configuration or hosted schema change is authorized here.
+
+The preserved/captured older web bundles omit Photo Clue's attachment proof,
+which the newer backend requires. The newer source frontend implements it;
+that source is not the packaged static artifact. This pairing remains blocked
+until an authorized supported-client strategy is qualified. Keep the token
+check and existing feature policy; camera-waived gameplay is not upload proof.
+
+For versioned Revelry sessions, `last_activity_at` reflects the durable version,
+so a heartbeat alone cannot change it at an unchanged `updated_at`. Legacy
+unversioned and standalone sessions retain live activity behavior. This does
+not prove every live status/joinability overlay immutable at concurrent polls.
+Both callback senders retain immutable event/payload/idempotency identity while
+refreshing timestamp and signature for each delivery attempt.
+
+Service content GET/DELETE should include the known party. An endpoint-specific
+fallback for the deployed older caller independently authenticates the exact
+service bearer before deriving a missing party from unique stored Revelry-party
+ownership. Authoring JWTs and explicit party scope retain their existing guards;
+public wallets, malformed ownership and ambiguous IDs fail closed. Deleted
+service GET returns sparse metadata only with durable matching party and clock
+proof; deleted payloads are never returned and historical NULL ownership is not
+backfilled. See the [updated ownership contract](SPEC-REVELRY-CONTRACT-REPAIR.md).
+
+Production's older callback receiver still preclaims before applying effects;
+a failed apply followed by a duplicate acknowledgment can leave the mirror
+unrepaired. The gamma consumer's atomic recovery qualification does not apply
+to that older production peer. Its large-library scaling and supported installed
+client gates remain open; LocalPlay changes do not close them.
+
 Status: Gamma bridge plus party-scoped quiz authoring, generic WMLT/Drawing/Housie/Random Chit setup-save-start flow, catalog-driven party hub creation, and party hub start flow implemented; production expansion remains policy/QA gated for games that are not explicitly enabled. June 24, 2026 expanded LocalPlay host-app quick-start eligibility to Bluff, Find Someone Who, Random Chit, Mafia, Would You Rather, Never Have I Ever, Word Association, Acronym Game, Photo Clue, and Party Poker; policy enablement/embedded QA still gates actual Revelry exposure. The July 9, 2026 Party Quests staged setup/check-in/cancellation contract is implemented, regression-tested, and enabled for both gamma and production: gamma was flipped strict on 2026-07-09, and production `generated_content.content_type` DDL plus the strict authoring/check-in policy row were applied on 2026-07-14 after the LocalPlay-owned gamma pre-prod harness passed setup-required -> saved preview -> prepared start -> correct game lobby -> first-player auto-start -> late join -> cancellation. See the *Environment status ledger* in `DEPLOY.md` for the authoritative what-is-live-where table (this spec deliberately stops restating deploy SHAs; stale spec headers were a recurring bug).
 
 Last updated: 2026-10-10 (local source reconciliation; no live environment check)
