@@ -251,7 +251,7 @@ from photo_clue_engine import (
     submit_photo as photo_submit_photo,
     validate_config as validate_photo_clue_config,
 )
-from photo_clue_media import resolve_attachment as resolve_photo_clue_attachment
+from photo_clue_media import finish_photo_upload, resolve_photo_message
 from poker_engine import (
     PHASE_PODIUM as POKER_PHASE_PODIUM,
     create_initial_state as poker_create_initial_state,
@@ -3627,8 +3627,9 @@ class SocketManager:
             async with room.lock:
                 if message.get("type") == "PHOTO_CLUE_UPLOAD_READY":
                     asset_id = str(message.get("asset_id") or "").strip()
-                    asset = resolve_photo_clue_attachment(asset_id, message.get("attachment_token"))
+                    asset = resolve_photo_message(asset_id, message)
                     room.photo_clue_state = photo_submit_photo(room.photo_clue_state, nickname, asset_id, asset["public_url"], now=time.time())
+                    finish_photo_upload(asset_id)
                     room.answer_log.append({"kind": "photo", "nickname": nickname, "asset_id": asset_id})
                 else:
                     room.photo_clue_state, correct = photo_submit_guess(room.photo_clue_state, nickname, str(message.get("guess") or ""), now=time.time())

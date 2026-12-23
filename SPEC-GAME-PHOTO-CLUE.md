@@ -386,6 +386,24 @@ Constraints:
 - A ready record is not independent proof that a remote file was uploaded successfully; remote byte verification remains a finalize requirement.
 - Attachment capabilities use HS256 with `MEDIA_UPLOAD_SECRET`, issuer `localplay.media`, audience `photo_clue`, scope `photo_clue_submission`, and lifetime `MEDIA_UPLOAD_TOKEN_TTL_SECONDS`. Required claims include the exact asset, owner, issued-at time, and expiry.
 
+### Compatibility with cached clients (December 23)
+
+The retained gamma and captured older production clients forward only
+`asset_id` and `image_url` from finalize. For a Photo Clue upload the single
+worker retains the original signed capability with a random 256-bit handle.
+Only the first successful owner finalize returns the handle in the response
+URL fragment (no-store). The stored URL stays canonical. Treat the fragment
+as private and never log the message or return it to other players.
+
+When the token field is absent, require an exact handle and canonical URL,
+verify the original token and ready owner record, then enforce the same
+round and actor checks. An explicit bad token cannot fall back. Consume the
+handle only on successful submission. Plain URLs, other purposes and arbitrary
+asset IDs confer no authority. The cache holds at most 2,048 entries. Expiry,
+eviction, restart or a lost finalize response requires a fresh upload for
+older clients. Current clients use the original token directly. No additional
+database or media provider changes are required.
+
 ## Scoring
 
 Default scoring:

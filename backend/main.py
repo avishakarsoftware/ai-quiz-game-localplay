@@ -51,7 +51,7 @@ from never_have_i_ever_engine import validate_config as validate_never_have_i_ev
 from word_association_engine import validate_config as validate_word_association_config
 from acronym_engine import validate_config as validate_acronym_config
 from photo_clue_engine import validate_config as validate_photo_clue_config
-from photo_clue_media import issue_attachment_token as issue_photo_clue_attachment_token
+from photo_clue_media import begin_photo_upload, finalized_photo_response
 from poker_engine import validate_config as validate_poker_config
 from impostor_engine import validate_config as validate_impostor_config
 from odd_question_engine import validate_config as validate_odd_question_config
@@ -1546,19 +1546,20 @@ async def create_media_upload_url(request: MediaUploadUrlRequest, req: Request):
         },
     }
     if request.purpose == "photo_clue_submission":
-        response["attachment_token"] = issue_photo_clue_attachment_token(asset_id, wallet_id)
+        response["attachment_token"] = begin_photo_upload(asset_id, wallet_id)
     return response
 
 
 @app.post("/media/{asset_id}/finalize")
-async def finalize_media_upload(asset_id: str, request: MediaFinalizeRequest, req: Request):
+async def finalize_media_upload(asset_id: str, request: MediaFinalizeRequest, req: Request, response: Response):
     wallet_id = _media_wallet_id(req)
     if not wallet_id:
         raise HTTPException(status_code=401, detail="Authentication required")
     asset = db.finalize_media_asset(wallet_id, asset_id, request.bytes, request.alt_text)
     if not asset:
         raise HTTPException(status_code=404, detail="Media asset not found")
-    return {"asset": asset}
+    response.headers["Cache-Control"] = "no-store"
+    return {"asset": finalized_photo_response(asset, wallet_id)}
 
 
 @app.get("/media/{asset_id}")
