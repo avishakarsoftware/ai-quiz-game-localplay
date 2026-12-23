@@ -207,3 +207,80 @@ async def test_socket_rejects_ineligible_uploads_without_mutating_round(kind):
     assert not room.photo_clue_state["assignments"][0].get("image_url")
     assert room.answer_log == []
     assert room.connections[actor].messages[-1]["type"] == "ERROR"
+
+
+def legacy_upload(client, purpose=SCOPE):
+    headers = {"X-Device-Id": OWNER}
+    signed = client.post("/media/upload-url", headers=headers, json={
+        "filename": "photo.webp", "mime_type": "image/webp", "bytes": 1234, "purpose": purpose,
+    }).json()
+    asset_id = signed["asset"]["id"]
+    finalize = f"/media/{asset_id}/finalize"
+    assert client.post(finalize, headers={"X-Device-Id": OTHER_OWNER}, json={}).status_code == 404
+    response = client.post(finalize, headers=headers, json={"bytes": 1234})
+    assert response.headers["cache-control"] == "no-store"
+    asset = response.json()["asset"]
+    assert asset["id"] == asset_id
+    repeated = client.post(finalize, headers=headers, json={"bytes": 1234})
+    assert repeated.json()["asset"]["public_url"] == signed["asset"]["public_url"]
+    assert db.get_media_asset(OWNER, asset_id)["public_url"] == signed["asset"]["public_url"]
+    return signed, {"type": "PHOTO_CLUE_UPLOAD_READY", "asset_id": asset["id"], "image_url": asset["public_url"]}
+
+
+@pytest.mark.asyncio
+async def test_old_client_echoes_private_proof_and_only_canonical_url_reaches_room():
+    with TestClient(main.app) as client:
+        signed, frame = legacy_upload(client)
+    url = signed["asset"]["public_url"]
+    assert frame["image_url"].startswith(url + "#lp-photo=")
+    assert signed["attachment_token"] not in frame["image_url"]
+    room = photo_room()
+    manager = SocketManager()
+    await manager._photo_clue_player_action(room, "bob", frame)
+    assert room.state == PHASE_WAITING_FOR_PHOTO
+    await manager._photo_clue_player_action(room, "alice", frame)
+    assert room.state == PHASE_GUESSING
+    assert room.connections["bob"].messages[-1]["photo_clue"]["image_url"] == url
+    assert "#lp-photo=" not in repr((room.photo_clue_state, room.answer_log, room.connections["alice"].messages))
+    again = photo_room()
+    await manager._photo_clue_player_action(again, "alice", frame)
+    assert again.state == PHASE_WAITING_FOR_PHOTO
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["plain", "forged", "changed_url", "other_asset", "explicit_bad",
+                                  "expired", "wrong_purpose", "restart", "key_change", "evicted"])
+async def test_legacy_photo_requires_the_original_unexpired_photo_capability(monkeypatch, case):
+    import photo_clue_media as media
+    monkeypatch.setattr(media, "_pending", media.OrderedDict())
+    with TestClient(main.app) as client:
+        signed, frame = legacy_upload(client, "custom_quiz_question" if case == "wrong_purpose" else SCOPE)
+        if case == "other_asset":
+            frame["asset_id"] = legacy_upload(client)[1]["asset_id"]
+        if case == "evicted":
+            monkeypatch.setattr(media, "_MAX_PENDING", 1)
+            legacy_upload(client)
+            assert len(media._pending) == 1
+    if case == "plain":
+        frame["image_url"] = signed["asset"]["public_url"]
+    elif case == "forged":
+        frame["image_url"] += "x"
+    elif case == "changed_url":
+        frame["image_url"] = "https://attacker.invalid/#" + frame["image_url"].split("#")[-1]
+    elif case == "explicit_bad":
+        frame["attachment_token"] = "broken"
+    elif case == "expired":
+        from dataclasses import replace
+        key = frame["asset_id"]
+        media._pending[key] = replace(media._pending[key], deadline=time.monotonic() - 1)
+    elif case == "wrong_purpose":
+        assert frame["image_url"] == signed["asset"]["public_url"]
+    elif case == "restart":
+        media._pending.clear()
+    elif case == "key_change":
+        monkeypatch.setattr(config, "MEDIA_UPLOAD_SECRET", "different-secret-for-test-123456789")
+    room = photo_room()
+    await SocketManager()._photo_clue_player_action(room, "alice", frame)
+    assert room.state == PHASE_WAITING_FOR_PHOTO
+    assert room.connections["alice"].messages[-1]["type"] == "ERROR"
+    assert room.answer_log == []

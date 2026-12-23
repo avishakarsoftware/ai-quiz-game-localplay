@@ -5,7 +5,7 @@ import { type Quiz, type QuizPack, type MLTGame, type DrawingGame, type GameType
 import { soundManager } from '../utils/sound';
 import { track } from '../utils/analytics';
 import { getCheckoutPending, clearCheckoutPending, saveOrganizerSession, getSavedOrganizerSession, clearOrganizerSession } from '../utils/storage';
-import { apiHeaders, apiUrl, generateIdempotencyKey } from '../utils/api';
+import { apiFetch, apiHeaders, apiUrl, generateIdempotencyKey } from '../utils/api';
 import { mediaUrl } from '../utils/media';
 import { canResetFinishedRoomWithGame } from '../utils/roomReuse';
 import GameSelectScreen from '../components/organizer/GameSelectScreen';
@@ -297,7 +297,7 @@ export default function OrganizerPage() {
     }, [contentId, gameType, hostAppJoinLabel, hostAppJoinUrl, hostAppPartyHubUrl, hostAppReturnUrl, roomCode]);
     useEffect(() => {
         let cancelled = false;
-        fetch(apiUrl('/catalog'), { headers: apiHeaders() })
+        apiFetch('/catalog', { headers: apiHeaders() })
             .then((res) => res.ok ? res.json() : null)
             .then((body) => {
                 if (!cancelled && Array.isArray(body?.games)) setCatalog(body.games as CatalogGameWithRules[]);
@@ -472,7 +472,7 @@ export default function OrganizerPage() {
                 attempts++;
                 if (attempts > 30) { clearInterval(poll!); poll = null; clearCheckoutPending(); return; }
                 try {
-                    const tokenRes = await fetch(apiUrl('/checkout/token'), { headers: apiHeaders() });
+                    const tokenRes = await apiFetch('/checkout/token', { headers: apiHeaders() });
                     if (tokenRes.ok) {
                         const data = await tokenRes.json();
                         clearCheckoutPending();
@@ -1122,7 +1122,7 @@ export default function OrganizerPage() {
         setLoadingCopy({ title: 'Generating Quiz' });
         setState('LOADING');
         try {
-            const res = await fetch(apiUrl('/quiz/generate'), {
+            const res = await apiFetch('/quiz/generate', {
                 method: 'POST',
                 headers: apiHeaders({ 'X-Idempotency-Key': generateIdempotencyKey() }),
                 body: JSON.stringify({
@@ -1179,7 +1179,7 @@ export default function OrganizerPage() {
         setLoadingCopy({ title: 'Preparing Quiz', messages: PREPARING_MESSAGES });
         setState('LOADING');
         try {
-            const res = await fetch(apiUrl('/quiz/import'), {
+            const res = await apiFetch('/quiz/import', {
                 method: 'POST',
                 headers: apiHeaders(),
                 body: JSON.stringify({ quiz: customQuiz }),
@@ -1206,7 +1206,7 @@ export default function OrganizerPage() {
     };
 
     const saveCustomQuizPack = async (customQuiz: Quiz, packId?: string) => {
-        const res = await fetch(apiUrl('/quiz-packs'), {
+        const res = await apiFetch('/quiz-packs', {
             method: 'POST',
             headers: apiHeaders(),
             body: JSON.stringify({ pack_id: packId, quiz: customQuiz }),
@@ -1221,7 +1221,7 @@ export default function OrganizerPage() {
     const loadQuizLibrary = async () => {
         setLibraryLoading(true);
         try {
-            const res = await fetch(apiUrl('/quiz-packs'), { headers: apiHeaders() });
+            const res = await apiFetch('/quiz-packs', { headers: apiHeaders() });
             if (!res.ok) throw new Error('load_failed');
             const data = await res.json();
             setLibraryPacks(data.packs || []);
@@ -1241,7 +1241,7 @@ export default function OrganizerPage() {
     const editQuizPack = async (packId: string) => {
         setLibraryLoading(true);
         try {
-            const res = await fetch(apiUrl(`/quiz-packs/${packId}`), { headers: apiHeaders() });
+            const res = await apiFetch(`/quiz-packs/${packId}`, { headers: apiHeaders() });
             if (!res.ok) throw new Error('load_failed');
             const data = await res.json();
             setEditingPackId(packId);
@@ -1260,13 +1260,13 @@ export default function OrganizerPage() {
         setLoadingCopy({ title: 'Preparing Quiz', messages: PREPARING_MESSAGES });
         setState('LOADING');
         try {
-            const res = await fetch(apiUrl(`/quiz-packs/${packId}/materialize`), {
+            const res = await apiFetch(`/quiz-packs/${packId}/materialize`, {
                 method: 'POST',
                 headers: apiHeaders(),
             });
             if (!res.ok) throw new Error('start_failed');
             const data = await res.json();
-            const fullRes = await fetch(apiUrl(`/quiz-packs/${packId}`), { headers: apiHeaders() });
+            const fullRes = await apiFetch(`/quiz-packs/${packId}`, { headers: apiHeaders() });
             const fullData = fullRes.ok ? await fullRes.json() : null;
             const customQuiz = fullData?.quiz || data.quiz;
             if (flowEpoch !== flowEpochRef.current) return;
@@ -1287,7 +1287,7 @@ export default function OrganizerPage() {
 
     const deleteQuizPack = async (packId: string) => {
         try {
-            const res = await fetch(apiUrl(`/quiz-packs/${packId}`), {
+            const res = await apiFetch(`/quiz-packs/${packId}`, {
                 method: 'DELETE',
                 headers: apiHeaders(),
             });
@@ -1306,7 +1306,7 @@ export default function OrganizerPage() {
         setLoadingCopy({ title: 'Generating Game' });
         setState('LOADING');
         try {
-            const res = await fetch(apiUrl('/mlt/generate'), {
+            const res = await apiFetch('/mlt/generate', {
                 method: 'POST',
                 headers: apiHeaders({ 'X-Idempotency-Key': generateIdempotencyKey() }),
                 body: JSON.stringify({ prompt, difficulty, num_rounds: numQuestions, provider }),
@@ -1355,7 +1355,7 @@ export default function OrganizerPage() {
         setLoadingCopy({ title: 'Generating Prompts' });
         setState('LOADING');
         try {
-            const res = await fetch(apiUrl('/drawing/generate'), {
+            const res = await apiFetch('/drawing/generate', {
                 method: 'POST',
                 headers: apiHeaders({ 'X-Idempotency-Key': generateIdempotencyKey() }),
                 body: JSON.stringify({ prompt, difficulty, num_prompts: numQuestions, provider }),
@@ -1434,7 +1434,7 @@ export default function OrganizerPage() {
         setLoadingCopy({ title: 'Generating Clues' });
         setState('LOADING');
         try {
-            const res = await fetch(apiUrl('/who-am-i/generate'), {
+            const res = await apiFetch('/who-am-i/generate', {
                 method: 'POST',
                 headers: apiHeaders({ 'X-Idempotency-Key': generateIdempotencyKey() }),
                 body: JSON.stringify({ prompt, difficulty, num_rounds: numQuestions, clues_per_round: 5, provider }),
@@ -1458,7 +1458,7 @@ export default function OrganizerPage() {
     };
 
     const importWhoAmI = async (game: WhoAmIGameContent) => {
-        const res = await fetch(apiUrl('/who-am-i/import'), { method: 'POST', headers: apiHeaders(), body: JSON.stringify(game) });
+        const res = await apiFetch('/who-am-i/import', { method: 'POST', headers: apiHeaders(), body: JSON.stringify(game) });
         if (!res.ok) throw new Error('who_am_i_import_failed');
         const data = await res.json();
         setContentId(data.who_am_i_id);
@@ -1472,7 +1472,7 @@ export default function OrganizerPage() {
         setTotalQuestions(updated.rounds.length);
         if (!contentId) return;
         try {
-            await fetch(apiUrl(`/who-am-i/${contentId}`), { method: 'PUT', headers: apiHeaders(), body: JSON.stringify(updated) });
+            await apiFetch(`/who-am-i/${contentId}`, { method: 'PUT', headers: apiHeaders(), body: JSON.stringify(updated) });
         } catch { /* keep local edits */ }
     };
 
@@ -1484,7 +1484,7 @@ export default function OrganizerPage() {
         setLoadingCopy({ title: 'Generating Chits' });
         setState('LOADING');
         try {
-            const res = await fetch(apiUrl('/chit-pull/generate'), {
+            const res = await apiFetch('/chit-pull/generate', {
                 method: 'POST',
                 headers: apiHeaders({ 'X-Idempotency-Key': generateIdempotencyKey() }),
                 body: JSON.stringify({ prompt, difficulty, num_chits: numQuestions, safe_level: chitPullSafeLevel, provider }),
@@ -1508,7 +1508,7 @@ export default function OrganizerPage() {
     };
 
     const importChitPull = async (game: ChitPullGameContent) => {
-        const res = await fetch(apiUrl('/chit-pull/import'), { method: 'POST', headers: apiHeaders(), body: JSON.stringify(game) });
+        const res = await apiFetch('/chit-pull/import', { method: 'POST', headers: apiHeaders(), body: JSON.stringify(game) });
         if (!res.ok) throw new Error('chit_pull_import_failed');
         const data = await res.json();
         setContentId(data.chit_pull_id);
@@ -1522,7 +1522,7 @@ export default function OrganizerPage() {
         setTotalQuestions(updated.rounds);
         if (!contentId) return;
         try {
-            await fetch(apiUrl(`/chit-pull/${contentId}`), { method: 'PUT', headers: apiHeaders(), body: JSON.stringify(updated) });
+            await apiFetch(`/chit-pull/${contentId}`, { method: 'PUT', headers: apiHeaders(), body: JSON.stringify(updated) });
         } catch { /* keep local edits */ }
     };
 
@@ -1530,7 +1530,7 @@ export default function OrganizerPage() {
         const questions = [...sourceQuiz.questions];
         setImageProgress(0);
         try {
-            const res = await fetch(`${API_URL}/quiz/generate-images`, {
+            const res = await apiFetch('/quiz/generate-images', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', ...apiHeaders() },
                 body: JSON.stringify({ quiz_id: quizId }),
@@ -1583,7 +1583,7 @@ export default function OrganizerPage() {
         setQuiz(updated);
         setTotalQuestions(updated.questions.length);
         try {
-            const res = await fetch(apiUrl(`/quiz/${contentId}`), {
+            const res = await apiFetch(`/quiz/${contentId}`, {
                 method: 'PUT',
                 headers: apiHeaders(),
                 body: JSON.stringify(updated),
@@ -1602,7 +1602,7 @@ export default function OrganizerPage() {
         setMltGame(updated);
         setTotalQuestions(updated.statements.length);
         try {
-            const res = await fetch(apiUrl(`/mlt/${contentId}`), {
+            const res = await apiFetch(`/mlt/${contentId}`, {
                 method: 'PUT',
                 headers: apiHeaders(),
                 body: JSON.stringify(updated),
@@ -1621,7 +1621,7 @@ export default function OrganizerPage() {
         setDrawingGame(updated);
         setTotalQuestions(updated.prompts.length);
         try {
-            const res = await fetch(apiUrl(`/drawing/${contentId}`), {
+            const res = await apiFetch(`/drawing/${contentId}`, {
                 method: 'PUT',
                 headers: apiHeaders(),
                 body: JSON.stringify(updated),
@@ -1869,7 +1869,7 @@ export default function OrganizerPage() {
                 body.quiz_id = selectedContentId;
             }
 
-            const res = await fetch(apiUrl('/room/create'), {
+            const res = await apiFetch('/room/create', {
                 method: 'POST',
                 headers: apiHeaders(),
                 body: JSON.stringify(body),
@@ -1898,7 +1898,7 @@ export default function OrganizerPage() {
 
     const createHousieAndRoom = async () => {
         try {
-            const res = await fetch(apiUrl('/housie/create'), {
+            const res = await apiFetch('/housie/create', {
                 method: 'POST',
                 headers: apiHeaders(),
                 body: JSON.stringify({
@@ -1934,7 +1934,7 @@ export default function OrganizerPage() {
         setLoadingCopy({ title: 'Generating Bingo' });
         setState('LOADING');
         try {
-            const res = await fetch(apiUrl('/bingo/generate'), {
+            const res = await apiFetch('/bingo/generate', {
                 method: 'POST',
                 headers: apiHeaders({ 'X-Idempotency-Key': generateIdempotencyKey() }),
                 body: JSON.stringify({
@@ -1971,7 +1971,7 @@ export default function OrganizerPage() {
 
     const createBingoAndRoom = async () => {
         try {
-            const res = await fetch(apiUrl(generatedBingoId ? `/bingo/${generatedBingoId}` : '/bingo/create'), {
+            const res = await apiFetch(generatedBingoId ? `/bingo/${generatedBingoId}` : '/bingo/create', {
                 method: generatedBingoId ? 'PUT' : 'POST',
                 headers: apiHeaders(),
                 body: JSON.stringify({
@@ -2133,7 +2133,7 @@ export default function OrganizerPage() {
             return null;
         }
         try {
-            const res = await fetch(apiUrl('/party-quests/generate'), {
+            const res = await apiFetch('/party-quests/generate', {
                 method: 'POST',
                 headers: apiHeaders({ 'X-Idempotency-Key': generateIdempotencyKey() }),
                 body: JSON.stringify({

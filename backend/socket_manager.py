@@ -251,7 +251,7 @@ from photo_clue_engine import (
     submit_photo as photo_submit_photo,
     validate_config as validate_photo_clue_config,
 )
-from photo_clue_media import resolve_attachment as resolve_photo_clue_attachment
+from photo_clue_media import finish_photo_upload, resolve_photo_message
 from poker_engine import (
     PHASE_PODIUM as POKER_PHASE_PODIUM,
     create_initial_state as poker_create_initial_state,
@@ -354,6 +354,16 @@ SIMPLE_SOCIAL_GAME_TYPES = frozenset({
 # message, so ANSWER must be ignored for them.
 SHARED_ANSWER_TYPES = frozenset({"quiz", "bluff"})
 
+
+
+def _valid_reclaim_token(provided: object, expected: object) -> bool:
+    """Existing seats require their retained capability, never just a nickname."""
+    return (
+        type(provided) is str and type(expected) is str
+        and bool(provided) and bool(expected)
+        and provided.isascii() and expected.isascii()
+        and hmac.compare_digest(provided, expected)
+    )
 
 
 class Room:
@@ -2327,7 +2337,7 @@ class SocketManager:
                     # Verify session token to prevent nickname hijacking
                     provided_token = message.get("session_token", "")
                     expected_token = room.player_tokens.get(nickname, "")
-                    if expected_token and not hmac.compare_digest(str(provided_token), expected_token):
+                    if not _valid_reclaim_token(provided_token, expected_token):
                         ws = room.connections.get(client_id)
                         if ws:
                             await ws.send_json({"type": "ERROR", "message": "Nickname is taken"})
@@ -2442,7 +2452,7 @@ class SocketManager:
                     existing_nickname = room.players[existing_id]["nickname"]
                     provided_token = message.get("session_token", "")
                     expected_token = room.player_tokens.get(existing_nickname, "")
-                    if expected_token and not hmac.compare_digest(str(provided_token), expected_token):
+                    if not _valid_reclaim_token(provided_token, expected_token):
                         ws = room.connections.get(client_id)
                         if ws:
                             await ws.send_json({"type": "ERROR", "message": "Nickname is taken"})
@@ -3617,8 +3627,9 @@ class SocketManager:
             async with room.lock:
                 if message.get("type") == "PHOTO_CLUE_UPLOAD_READY":
                     asset_id = str(message.get("asset_id") or "").strip()
-                    asset = resolve_photo_clue_attachment(asset_id, message.get("attachment_token"))
+                    asset = resolve_photo_message(asset_id, message)
                     room.photo_clue_state = photo_submit_photo(room.photo_clue_state, nickname, asset_id, asset["public_url"], now=time.time())
+                    finish_photo_upload(asset_id)
                     room.answer_log.append({"kind": "photo", "nickname": nickname, "asset_id": asset_id})
                 else:
                     room.photo_clue_state, correct = photo_submit_guess(room.photo_clue_state, nickname, str(message.get("guess") or ""), now=time.time())
@@ -6242,22 +6253,18 @@ class SocketManager:
         body["payload"] = {key: value for key, value in body["payload"].items() if value is not None}
         body = {key: value for key, value in body.items() if value is not None}
         raw = json.dumps(body, separators=(",", ":")).encode()
-        timestamp = str(int(time.time()))
-        headers = {
-            "Content-Type": "application/json",
-            "X-LocalPlay-Event-Id": body["event_id"],
-            "X-LocalPlay-Timestamp": timestamp,
-        }
         signing_secret = self._callback_signing_secret()
-        if signing_secret:
-            signature = hmac.new(
-                signing_secret.encode(),
-                f"{timestamp}.".encode() + raw,
-                hashlib.sha256,
-            ).hexdigest()
-            headers["X-LocalPlay-Signature"] = f"sha256={signature}"
         with httpx.Client(timeout=5.0) as client:
             for attempt in range(3):
+                timestamp = str(int(time.time()))
+                headers = {
+                    "Content-Type": "application/json",
+                    "X-LocalPlay-Event-Id": body["event_id"],
+                    "X-LocalPlay-Timestamp": timestamp,
+                }
+                if signing_secret:
+                    signature = hmac.new(signing_secret.encode(), f"{timestamp}.".encode() + raw, hashlib.sha256).hexdigest()
+                    headers["X-LocalPlay-Signature"] = f"sha256={signature}"
                 attempt_started = time.perf_counter()
                 try:
                     response = client.post(config.REVELRY_CALLBACK_URL, content=raw, headers=headers)

@@ -20,7 +20,7 @@ import { apiUrl } from '../utils/api';
 import PodiumInviteCta from '../components/PodiumInviteCta';
 import { hasEmoji, isEmojiForwardGame } from '../utils/emoji';
 import { returnToHostApp } from '../utils/hostAppReturn';
-import { consumeHostAppLaunchToken, hostAppLaunchRequest, matchesHostAppSession, resolvedHostAppSession, type HostAppSessionBinding } from '../utils/hostAppSession';
+import { consumeHostAppLaunchToken, hostAppLaunchRequest, matchesHostAppSession, resolvedHostAppSession, getSavedHostAppTerminalNavigation, saveHostAppTerminalNavigation, clearHostAppTerminalNavigation, type HostAppSessionBinding } from '../utils/hostAppSession';
 import MusicalChairsPlayer from '../components/player/MusicalChairsPlayer';
 import BluffTable from '../components/BluffTable';
 import PokerGame from '../components/PokerGame';
@@ -62,6 +62,15 @@ function readSavedSessionFrom(storage: Storage | undefined): SavedPlayerSession 
         const raw = storage?.getItem(PLAYER_SESSION_KEY);
         if (!raw) return null;
         const parsed = JSON.parse(raw) as SavedPlayerSession;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+            || typeof parsed.roomCode !== 'string' || typeof parsed.nickname !== 'string'
+            || (parsed.team !== undefined && typeof parsed.team !== 'string')
+            || (parsed.avatar !== undefined && typeof parsed.avatar !== 'string')
+            || (parsed.sessionToken !== undefined && typeof parsed.sessionToken !== 'string')
+            || (parsed.hostAppSessionId !== undefined && (typeof parsed.hostAppSessionId !== 'string' || !parsed.hostAppSessionId))
+            || (parsed.hostAppContainerId !== undefined && typeof parsed.hostAppContainerId !== 'string')
+            || (parsed.hostAppReturnUrl !== undefined && typeof parsed.hostAppReturnUrl !== 'string')
+            || (parsed.savedAt !== undefined && (typeof parsed.savedAt !== 'number' || !Number.isFinite(parsed.savedAt)))) return null;
         if (parsed.savedAt && Date.now() - parsed.savedAt > PLAYER_SESSION_TTL_MS) {
             storage?.removeItem(PLAYER_SESSION_KEY);
             return null;
@@ -72,13 +81,45 @@ function readSavedSessionFrom(storage: Storage | undefined): SavedPlayerSession 
 }
 
 function getSavedSession() {
-    return readSavedSessionFrom(sessionStorage) || readSavedSessionFrom(localStorage);
+    try {
+        const saved = readSavedSessionFrom(sessionStorage);
+        if (saved) return saved;
+    } catch { /* Storage may be blocked in a host-app view. */ }
+    try { return readSavedSessionFrom(localStorage); } catch { return null; }
 }
 
-function savePlayerSession(session: SavedPlayerSession) {
-    const payload = JSON.stringify({ ...session, savedAt: Date.now() });
+function hasHostAppSessionMetadata(value: unknown): boolean {
+    return Boolean(value && typeof value === 'object' && !Array.isArray(value)
+        && ['hostAppSessionId', 'hostAppContainerId', 'hostAppReturnUrl'].some((key) => Object.prototype.hasOwnProperty.call(value, key)));
+}
+
+function getSavedSessionHasHostMetadata(): boolean {
+    for (const getStorage of [() => sessionStorage, () => localStorage]) {
+        try {
+            const storage = getStorage();
+            const raw = storage.getItem(PLAYER_SESSION_KEY);
+            if (!raw) continue;
+            // A malformed scoped primary must not expose a fallback credential
+            // merely because the normal decoder rejects its host metadata.
+            if (hasHostAppSessionMetadata(JSON.parse(raw))) return true;
+            if (readSavedSessionFrom(storage)) return false;
+        } catch { /* Match the normal reader's unavailable/corrupt fallback. */ }
+    }
+    return false;
+}
+
+function savePlayerSession(session: SavedPlayerSession): boolean {
+    const accepted = { ...session, savedAt: Date.now() };
+    const payload = JSON.stringify(accepted);
     try { sessionStorage.setItem(PLAYER_SESSION_KEY, payload); } catch { /* storage may be unavailable */ }
     try { localStorage.setItem(PLAYER_SESSION_KEY, payload); } catch { /* storage may be unavailable */ }
+    // Verify the record the normal restore path would actually select. A valid
+    // stale sessionStorage record must not be hidden by a correct local fallback.
+    const restored = !hasHostAppSessionMetadata(accepted) && getSavedSessionHasHostMetadata()
+        ? null : getSavedSession();
+    const fields = ['roomCode', 'nickname', 'team', 'avatar', 'sessionToken', 'hostAppSessionId', 'hostAppContainerId', 'hostAppReturnUrl', 'savedAt'] as const;
+    return Boolean(restored && Object.keys(restored).every((key) => (fields as readonly string[]).includes(key))
+        && fields.every((key) => restored[key] === accepted[key]));
 }
 
 function clearPlayerSession() {
@@ -114,12 +155,24 @@ export default function PlayerPage() {
     const [searchParams] = useSearchParams();
     const { code: urlCode } = useParams();
     const launchRequest = useRef(hostAppLaunchRequest(searchParams)).current;
+    const [savedHasHostMetadata] = useState(getSavedSessionHasHostMetadata);
     const [saved] = useState(getSavedSession);
     const hostAppMode = launchRequest.managed;
-    const savedSession = hostAppMode
-        ? (matchesHostAppSession(saved, launchRequest) && saved?.sessionToken ? saved : null)
-        : (saved?.hostAppSessionId ? null : saved);
-    const hostAppSessionRef = useRef<HostAppSessionBinding & { hostAppReturnUrl?: string }>(savedSession || {});
+    const scopedPlayerMode = launchRequest.scoped;
+    const requestedRoomCode = normalizeRoomCode(urlCode || searchParams.get('room'));
+    const savedSession = scopedPlayerMode
+        ? (matchesHostAppSession(saved, launchRequest) && saved?.sessionToken?.trim()
+            && (!requestedRoomCode || saved.roomCode === requestedRoomCode) ? saved : null)
+        : (!savedHasHostMetadata && !hasHostAppSessionMetadata(saved) && (!hostAppMode || (saved?.sessionToken?.trim()
+            && (!requestedRoomCode || saved.roomCode === requestedRoomCode))) ? saved : null);
+    const [terminalNavigation] = useState(() => getSavedHostAppTerminalNavigation(launchRequest));
+    const hostAppSessionRef = useRef<HostAppSessionBinding & { hostAppReturnUrl?: string }>(scopedPlayerMode && savedSession ? {
+        hostAppSessionId: savedSession.hostAppSessionId,
+        hostAppContainerId: savedSession.hostAppContainerId,
+        hostAppReturnUrl: savedSession.hostAppReturnUrl,
+    } : {});
+    const acceptedSeatRef = useRef<SavedPlayerSession | null>(null);
+    const freshPlayerLaunchRef = useRef<(HostAppSessionBinding & { launchToken: string; roomCode: string }) | null>(null);
     const [state, setState] = useState<PlayerState>('JOIN');
     const [roomCode, setRoomCode] = useState(normalizeRoomCode(urlCode || searchParams.get('room') || savedSession?.roomCode || ''));
     const [nickname, setNickname] = useState(savedSession?.nickname || '');
@@ -142,10 +195,11 @@ export default function PlayerPage() {
     const [teamLeaderboard, setTeamLeaderboard] = useState<TeamLeaderboardEntry[]>([]);
     const [myRank, setMyRank] = useState(0);
     const [error, setError] = useState('');
+    const [sessionPersistenceWarning, setSessionPersistenceWarning] = useState(false);
     const [claimFeedback, setClaimFeedback] = useState('');
-    const [hostAppReturnUrl, setHostAppReturnUrl] = useState(savedSession?.hostAppReturnUrl || '');
-    const [hostAppTerminalError, setHostAppTerminalError] = useState(Boolean(launchRequest.sessionId && !launchRequest.token && !savedSession));
-    const [launchResolving, setLaunchResolving] = useState(Boolean(launchRequest.token && !savedSession));
+    const [hostAppReturnUrl, setHostAppReturnUrl] = useState(savedSession?.hostAppReturnUrl || terminalNavigation?.hostAppReturnUrl || '');
+    const [hostAppTerminalError, setHostAppTerminalError] = useState(!launchRequest.valid || Boolean(scopedPlayerMode && !launchRequest.token && !savedSession));
+    const [launchResolving, setLaunchResolving] = useState(Boolean(launchRequest.valid && launchRequest.token && !savedSession));
     const [introCount, setIntroCount] = useState(3);
     const [lobbyPlayers, setLobbyPlayers] = useState<PlayerInfo[]>([]);
     const [catalog, setCatalog] = useState<CatalogGameWithRules[]>([]);
@@ -168,25 +222,30 @@ export default function PlayerPage() {
 
     useEffect(() => {
         const launchToken = launchRequest.token;
-        if (!launchToken || savedSession) return;
+        if (!launchRequest.valid || !launchToken || savedSession) return;
         let cancelled = false;
+        freshPlayerLaunchRef.current = null;
         setLaunchResolving(true);
         (async () => {
             try {
                 const res = await fetch(apiUrl(`/integrations/revelry/launch-token/resolve?scope=player&launch_token=${encodeURIComponent(launchToken)}`));
                 if (!res.ok) throw new Error('Launch token rejected');
                 const data = await res.json();
-                if (!data.room_code) throw new Error('Launch token missing room code');
+                if (typeof data.room_code !== 'string' || !data.room_code.trim()) throw new Error('Launch token missing room code');
                 if (!cancelled && data.room_code) {
+                    const resolvedRoomCode = normalizeRoomCode(data.room_code);
+                    if (!resolvedRoomCode || (requestedRoomCode && requestedRoomCode !== resolvedRoomCode)) throw new Error('Launch room mismatch');
                     const binding = resolvedHostAppSession(data, launchRequest);
                     hostAppSessionRef.current = { ...binding, hostAppReturnUrl: data.launch_context?.return_url || data.return_url || '' };
-                    setRoomCode(data.room_code);
+                    freshPlayerLaunchRef.current = { ...binding, launchToken, roomCode: resolvedRoomCode };
+                    setRoomCode(resolvedRoomCode);
                     setHostAppReturnUrl(data.launch_context?.return_url || data.return_url || '');
                     setHostAppTerminalError(false);
                     setError('');
                 }
             } catch {
                 if (!cancelled) {
+                    freshPlayerLaunchRef.current = null;
                     setHostAppTerminalError(true);
                     setError('This game link expired. Return to Revelry and reopen it.');
                 }
@@ -194,8 +253,8 @@ export default function PlayerPage() {
                 if (!cancelled) setLaunchResolving(false);
             }
         })();
-        return () => { cancelled = true; };
-    }, [launchRequest, savedSession]);
+        return () => { cancelled = true; freshPlayerLaunchRef.current = null; };
+    }, [launchRequest, savedSession, requestedRoomCode]);
     const [hiddenOptions, setHiddenOptions] = useState<number[]>([]);
     const [isBonus, setIsBonus] = useState(false);
     const [showBonusSplash, setShowBonusSplash] = useState(false);
@@ -272,6 +331,7 @@ export default function PlayerPage() {
     const [simpleSocialState, setSimpleSocialState] = useState<SimpleSocialState | null>(null);
     const [photoClueState, setPhotoClueState] = useState<PhotoClueState | null>(null);
     const wsRef = useRef<WebSocket | null>(null);
+    const socketTargetRef = useRef<{ socket: WebSocket; roomCode: string; nickname: string; team: string; avatar: string } | null>(null);
     const stateRef = useRef(state);
     stateRef.current = state;
     const joinRoomRef = useRef<() => void>(() => {});
@@ -290,6 +350,7 @@ export default function PlayerPage() {
             if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
             const ws = wsRef.current;
             wsRef.current = null;
+            socketTargetRef.current = null;
             ws?.close();
         };
     }, []);
@@ -324,7 +385,10 @@ export default function PlayerPage() {
         if (savedSession?.roomCode === roomCode && !autoJoinedRef.current && !wsRef.current) {
             autoJoinedRef.current = true;
             // Small delay to let state settle
-            const timer = setTimeout(() => joinRoom(), 100);
+            const timer = setTimeout(() => {
+                if (!mountedRef.current || kickedRef.current || wsRef.current) return;
+                joinRoomRef.current();
+            }, 100);
             return () => {
                 clearTimeout(timer);
                 autoJoinedRef.current = false;
@@ -333,8 +397,95 @@ export default function PlayerPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const joinRoom = () => {
+    const getCurrentSavedSession = () => {
+        if (!scopedPlayerMode && getSavedSessionHasHostMetadata()) return null;
+        const candidate = getSavedSession();
+        if (candidate?.roomCode !== roomCode || candidate.nickname !== nickname) return null;
+        if (scopedPlayerMode) {
+            if (!hostAppSessionRef.current.hostAppSessionId
+                || candidate.hostAppSessionId !== hostAppSessionRef.current.hostAppSessionId
+                || (candidate.hostAppContainerId || '') !== (hostAppSessionRef.current.hostAppContainerId || '')
+                || candidate.team !== team || candidate.avatar !== avatar
+                || (candidate.hostAppReturnUrl || '') !== (hostAppSessionRef.current.hostAppReturnUrl || '')) return null;
+        } else if (hasHostAppSessionMetadata(candidate)) return null;
+        return candidate;
+    };
+
+    const getCurrentPlayerSession = () => {
+        const accepted = acceptedSeatRef.current;
+        // Only an actual accepted seat can help this document reconnect. This
+        // ref is never read by savePlayerSession or treated as reload storage.
+        if (accepted?.sessionToken?.trim()
+            && accepted.roomCode === roomCode && accepted.nickname === nickname
+            && accepted.team === team && accepted.avatar === avatar
+            && (scopedPlayerMode ? (hostAppSessionRef.current.hostAppSessionId
+                && accepted.hostAppSessionId === hostAppSessionRef.current.hostAppSessionId
+                && (accepted.hostAppContainerId || '') === (hostAppSessionRef.current.hostAppContainerId || '')
+                && (accepted.hostAppReturnUrl || '') === (hostAppSessionRef.current.hostAppReturnUrl || ''))
+                : !hasHostAppSessionMetadata(accepted))) return accepted;
+        return getCurrentSavedSession();
+    };
+
+    const getLegacyPlayerSession = () => {
+        const launch = freshPlayerLaunchRef.current;
+        if (!scopedPlayerMode || !launchRequest.valid || !launchRequest.token || !launch
+            || launch.launchToken !== launchRequest.token || launch.roomCode !== roomCode
+            || launch.hostAppSessionId !== hostAppSessionRef.current.hostAppSessionId
+            || (launch.hostAppContainerId || '') !== (hostAppSessionRef.current.hostAppContainerId || '')) return null;
+        const candidate = getSavedSession();
+        const legacyFields = ['roomCode', 'nickname', 'team', 'avatar', 'sessionToken', 'savedAt'];
+        if (!candidate || Object.keys(candidate).length !== legacyFields.length
+            || !legacyFields.every((key) => Object.prototype.hasOwnProperty.call(candidate, key))
+            || candidate.roomCode !== launch.roomCode || candidate.nickname !== nickname
+            || typeof candidate.team !== 'string' || typeof candidate.avatar !== 'string'
+            || !candidate.sessionToken?.trim() || typeof candidate.savedAt !== 'number'
+            || !Number.isFinite(candidate.savedAt) || candidate.savedAt <= 0
+            || candidate.savedAt > Date.now() || Date.now() - candidate.savedAt > PLAYER_SESSION_TTL_MS) return null;
+        return candidate;
+    };
+
+    const getManagedRoomTarget = () => {
+        const binding = hostAppSessionRef.current;
+        const matchesBinding = (candidate: HostAppSessionBinding | null) => Boolean(launchRequest.valid
+            && binding.hostAppSessionId && candidate?.hostAppSessionId === binding.hostAppSessionId
+            && (candidate?.hostAppContainerId || '') === (binding.hostAppContainerId || '')
+            && (!launchRequest.sessionId || candidate?.hostAppSessionId === launchRequest.sessionId)
+            && (!launchRequest.containerId || candidate?.hostAppContainerId === launchRequest.containerId));
+        const fresh = freshPlayerLaunchRef.current;
+        // A validated fresh launch owns its actual room even if local storage
+        // contains another room with the same claimed host binding.
+        if (fresh) return matchesBinding(fresh) && fresh.launchToken === launchRequest.token ? fresh.roomCode : null;
+        const runtimeRoom = (candidate: SavedPlayerSession | null) => candidate?.sessionToken?.trim()
+            && matchesBinding(candidate)
+            && (candidate.hostAppReturnUrl || '') === (binding.hostAppReturnUrl || '')
+            && candidate.roomCode && normalizeRoomCode(candidate.roomCode) === candidate.roomCode
+            ? candidate.roomCode : null;
+        return runtimeRoom(acceptedSeatRef.current) || runtimeRoom(getSavedSession());
+    };
+
+    const joinRoom = (allowLegacyMigration = false) => {
         if (!roomCode.trim() || !nickname.trim()) return;
+        if (scopedPlayerMode && getManagedRoomTarget() !== roomCode) {
+            setError('This game link does not match that room. Reopen it from Revelry.');
+            setHostAppTerminalError(true);
+            return;
+        }
+        const existing = wsRef.current;
+        if (!allowLegacyMigration && existing && (existing.readyState === WebSocket.CONNECTING || existing.readyState === WebSocket.OPEN)) return;
+        // Older players have no host binding. Only an explicit same-name Join
+        // after a fresh validated launch may offer that existing token to the
+        // server; no binding or accepted-seat authority is adopted here.
+        const legacy = allowLegacyMigration ? getLegacyPlayerSession() : null;
+        const joiningTeam = legacy?.team ?? team;
+        const joiningAvatar = legacy?.avatar ?? avatar;
+        const currentTarget = socketTargetRef.current;
+        if (allowLegacyMigration && existing && (existing.readyState === WebSocket.CONNECTING || existing.readyState === WebSocket.OPEN)
+            && currentTarget?.socket === existing && currentTarget.roomCode === roomCode && currentTarget.nickname === nickname
+            && currentTarget.team === joiningTeam && currentTarget.avatar === joiningAvatar) return;
+        if (legacy) {
+            setTeam(joiningTeam);
+            setAvatar(joiningAvatar);
+        }
         if (reconnectTimerRef.current) {
             clearTimeout(reconnectTimerRef.current);
             reconnectTimerRef.current = null;
@@ -349,16 +500,13 @@ export default function PlayerPage() {
         const clientId = `player-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const ws = new WebSocket(`${WS_URL}/ws/${roomCode}/${clientId}`);
         wsRef.current = ws;
+        socketTargetRef.current = { socket: ws, roomCode, nickname, team: joiningTeam, avatar: joiningAvatar };
 
         ws.onopen = () => {
             if (!mountedRef.current || wsRef.current !== ws) return;
             track('player_joined', { room_code: roomCode, nickname, has_team: !!team });
-            const savedSession = getSavedSession();
-            const sessionToken = savedSession?.roomCode === roomCode && savedSession.nickname === nickname
-                && (!hostAppMode || (savedSession.hostAppSessionId === hostAppSessionRef.current.hostAppSessionId
-                    && savedSession.hostAppContainerId === hostAppSessionRef.current.hostAppContainerId))
-                ? savedSession.sessionToken || '' : '';
-            ws.send(JSON.stringify({ type: 'JOIN', nickname, team: team || undefined, avatar, session_token: sessionToken }));
+            const sessionToken = getCurrentPlayerSession()?.sessionToken || legacy?.sessionToken || '';
+            ws.send(JSON.stringify({ type: 'JOIN', nickname, team: joiningTeam || undefined, avatar: joiningAvatar, session_token: sessionToken }));
         };
 
         ws.onmessage = (event) => {
@@ -377,8 +525,7 @@ export default function PlayerPage() {
                 // couple of times (keeping the saved session) before giving up,
                 // instead of dumping the player back to JOIN and losing their seat.
                 if (errMsg === 'Nickname is taken') {
-                    const saved = getSavedSession();
-                    const isOwnReconnect = Boolean(saved?.sessionToken) && saved?.nickname === nickname && saved?.roomCode === roomCode;
+                    const isOwnReconnect = Boolean(getCurrentPlayerSession()?.sessionToken);
                     if (isOwnReconnect && nicknameReconnectRetriesRef.current < 2) {
                         nicknameReconnectRetriesRef.current += 1;
                         wsRef.current = null;
@@ -391,14 +538,20 @@ export default function PlayerPage() {
                 setError(friendlyJoinError(errMsg));
                 // Terminal join errors: stop the reconnect loop and return to JOIN.
                 if (TERMINAL_JOIN_ERRORS.has(errMsg)) {
+                    const preserveIgnoredScopedReceipt = !scopedPlayerMode && !acceptedSeatRef.current
+                        && getSavedSessionHasHostMetadata();
+                    freshPlayerLaunchRef.current = null;
+                    acceptedSeatRef.current = null;
+                    setSessionPersistenceWarning(false);
                     if (hostAppMode && errMsg !== 'Nickname is taken') {
+                        if (scopedPlayerMode && !saveHostAppTerminalNavigation(hostAppSessionRef.current)) setHostAppReturnUrl('');
                         setHostAppTerminalError(true);
                     }
                     kickedRef.current = true;
                     wsRef.current = null;
                     ws.close();
                     if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-                    clearPlayerSession();
+                    if (!preserveIgnoredScopedReceipt) clearPlayerSession();
                     setState('JOIN');
                 }
                 return;
@@ -415,6 +568,9 @@ export default function PlayerPage() {
             }
             if (msg.type === 'KICKED') {
                 // Another tab/device took over this nickname
+                freshPlayerLaunchRef.current = null;
+                acceptedSeatRef.current = null;
+                setSessionPersistenceWarning(false);
                 kickedRef.current = true;
                 wsRef.current = null;
                 ws.close();
@@ -424,9 +580,20 @@ export default function PlayerPage() {
                 return;
             }
             if (msg.type === 'JOINED_ROOM') {
+                freshPlayerLaunchRef.current = null;
                 nicknameReconnectRetriesRef.current = 0;
-                savePlayerSession({ ...hostAppSessionRef.current, roomCode, nickname, team, avatar, sessionToken: msg.session_token || '' });
-                if (hostAppMode && msg.session_token) consumeHostAppLaunchToken(hostAppSessionRef.current);
+                const token = typeof msg.session_token === 'string' && msg.session_token.trim() ? msg.session_token : '';
+                const accepted = { ...hostAppSessionRef.current, roomCode, nickname, team: joiningTeam, avatar: joiningAvatar, sessionToken: token };
+                let persisted = false;
+                if (!scopedPlayerMode || token) {
+                    if (token) acceptedSeatRef.current = accepted;
+                    persisted = savePlayerSession(accepted);
+                }
+                setSessionPersistenceWarning(!persisted);
+                if (scopedPlayerMode && token) {
+                    clearHostAppTerminalNavigation(hostAppSessionRef.current);
+                    if (persisted) consumeHostAppLaunchToken(hostAppSessionRef.current);
+                }
                 if (msg.game_type) {
                     setGameType(msg.game_type as GameType);
                     setGameTypeKnown(true);
@@ -480,11 +647,21 @@ export default function PlayerPage() {
                 }
             }
             if (msg.type === 'RECONNECTED') {
+                freshPlayerLaunchRef.current = null;
                 nicknameReconnectRetriesRef.current = 0;
                 if (msg.players) setLobbyPlayers(msg.players as PlayerInfo[]);
-                const token = (msg.session_token as string) || getSavedSession()?.sessionToken || '';
-                savePlayerSession({ ...hostAppSessionRef.current, roomCode, nickname, team, avatar, sessionToken: token });
-                if (hostAppMode && token) consumeHostAppLaunchToken(hostAppSessionRef.current);
+                const token = (typeof msg.session_token === 'string' && msg.session_token.trim() && msg.session_token) || getCurrentPlayerSession()?.sessionToken || '';
+                const accepted = { ...hostAppSessionRef.current, roomCode, nickname, team: joiningTeam, avatar: joiningAvatar, sessionToken: token };
+                let persisted = false;
+                if (!scopedPlayerMode || token) {
+                    if (token) acceptedSeatRef.current = accepted;
+                    persisted = savePlayerSession(accepted);
+                }
+                setSessionPersistenceWarning(!persisted);
+                if (scopedPlayerMode && token) {
+                    clearHostAppTerminalNavigation(hostAppSessionRef.current);
+                    if (persisted) consumeHostAppLaunchToken(hostAppSessionRef.current);
+                }
                 setQuestionNumber(msg.question_number as number);
                 setTotalQuestions(msg.total_questions as number);
                 if (msg.game_type) {
@@ -978,12 +1155,20 @@ export default function PlayerPage() {
             }
             if (msg.type === 'ROOM_CLOSED') {
                 // Host didn't reconnect — room is gone
+                const preserveIgnoredScopedReceipt = !scopedPlayerMode && !acceptedSeatRef.current
+                    && getSavedSessionHasHostMetadata();
+                freshPlayerLaunchRef.current = null;
+                acceptedSeatRef.current = null;
+                setSessionPersistenceWarning(false);
                 wsRef.current = null;
                 ws.close();
                 kickedRef.current = true; // prevent auto-reconnect
                 if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-                clearPlayerSession();
-                if (hostAppMode) setHostAppTerminalError(true);
+                if (hostAppMode) {
+                    if (scopedPlayerMode && !saveHostAppTerminalNavigation(hostAppSessionRef.current)) setHostAppReturnUrl('');
+                    setHostAppTerminalError(true);
+                }
+                if (!preserveIgnoredScopedReceipt) clearPlayerSession();
                 setState('JOIN');
                 setError(msg.message || 'The host ended this game session.');
                 return;
@@ -1079,7 +1264,7 @@ export default function PlayerPage() {
     useEffect(() => {
         const reconnectAfterWake = () => {
             if (document.visibilityState === 'hidden') return;
-            if (!getSavedSession() || kickedRef.current) return;
+            if (!getCurrentPlayerSession() || kickedRef.current) return;
             const ws = wsRef.current;
             if (ws?.readyState === WebSocket.OPEN) {
                 try {
@@ -1319,6 +1504,11 @@ export default function PlayerPage() {
     return (
         <div className="app-container">
             <div className="content-wrapper">
+                {sessionPersistenceWarning && (
+                    <p role="status" data-testid="player-session-persistence-warning" className="text-center text-sm text-[--text-secondary] p-3">
+                        This browser could not save your seat. Keep this page open; refreshing may lose your place. Reopen the game from Revelry if needed.
+                    </p>
+                )}
 
                 {/* Stable in-game sentinel for cross-app (Revelry) Playwright: present once the player is
                     past the join/lobby stage and actively in a game, through to the podium. */}
@@ -1444,7 +1634,7 @@ export default function PlayerPage() {
 
                             <div className="stagger-in" style={{ animationDelay: '0.2s' }}>
                                 <button
-                                    onClick={joinRoom}
+                                    onClick={() => joinRoom(true)}
                                     disabled={!roomCode.trim() || !nickname.trim()}
                                     className="btn btn-primary btn-glow w-full"
                                     data-testid="player-join-button"

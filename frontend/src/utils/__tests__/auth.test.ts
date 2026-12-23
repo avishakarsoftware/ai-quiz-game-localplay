@@ -99,6 +99,12 @@ describe('fetchUserProfile', () => {
         expect(result?.user.email).toBe('test@test.com');
     });
 
+    it('binds validation to the captured request token rather than later shared storage', async () => {
+        globalThis.fetch = vi.fn().mockResolvedValue({ ok: false, status: 503 });
+        await fetchUserProfile('captured-session');
+        expect(new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers).get('X-Session-Token')).toBe('captured-session');
+    });
+
     it.each([401, 403, 410])('returns unauthorized on auth rejection (%s)', async (status) => {
         globalThis.fetch = vi.fn().mockResolvedValue({
             ok: false,

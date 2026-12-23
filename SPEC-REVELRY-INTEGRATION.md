@@ -1,5 +1,48 @@
 # LocalPlay Revelry Integration Spec
 
+## December 23 candidate reconciliation
+
+The [December 23 gamma release](GAMMA-RELEASE-2026-12-23.md) carries the
+December 22 reclaim, activity, retry-authentication and owner-proven deletion
+changes forward with newer LocalPlay work. The hosted quiz passed with the
+unchanged Revelry gamma consumer. Production remains blocked.
+
+Managed players must verify that the accepted runtime credential can be
+read back before dropping launch recovery information. A terminal return
+must survive reload without a new socket, credential or launch redemption.
+The older production browser failed the return-action check on reload.
+Do not relax the server's rejection to work around a cached client.
+
+The retained gamma and captured older production web bundles omit the
+explicit Photo Clue token. Both echo the finalized URL, so the
+[legacy upload exchange](SPEC-GAME-PHOTO-CLUE.md#compatibility-with-cached-clients-december-23)
+can verify the original capability without trusting a socket URL or wallet.
+Both unchanged bundles passed file selection, attachment, guess and reveal
+against the repaired local backend with simulated media storage. This does
+not certify native cameras or provider storage.
+
+For versioned Revelry sessions, `last_activity_at` reflects the durable version,
+so a heartbeat alone cannot change it at an unchanged `updated_at`. Legacy
+unversioned and standalone sessions retain live activity behavior. This does
+not prove every live status/joinability overlay immutable at concurrent polls.
+Both callback senders retain immutable event/payload/idempotency identity while
+refreshing timestamp and signature for each delivery attempt.
+
+Service content GET/DELETE should include the known party. An endpoint-specific
+fallback for the deployed older caller independently authenticates the exact
+service bearer before deriving a missing party from unique stored Revelry-party
+ownership. Authoring JWTs and explicit party scope retain their existing guards;
+public wallets, malformed ownership and ambiguous IDs fail closed. Deleted
+service GET returns sparse metadata only with durable matching party and clock
+proof; deleted payloads are never returned and historical NULL ownership is not
+backfilled. See the [updated ownership contract](SPEC-REVELRY-CONTRACT-REPAIR.md).
+
+Production's older callback receiver still preclaims before applying effects;
+a failed apply followed by a duplicate acknowledgment can leave the mirror
+unrepaired. The gamma consumer's atomic recovery qualification does not apply
+to that older production peer. Its large-library scaling and supported installed
+client gates remain open; LocalPlay changes do not close them.
+
 Status: Gamma bridge plus party-scoped quiz authoring, generic WMLT/Drawing/Housie/Random Chit setup-save-start flow, catalog-driven party hub creation, and party hub start flow implemented; production expansion remains policy/QA gated for games that are not explicitly enabled. June 24, 2026 expanded LocalPlay host-app quick-start eligibility to Bluff, Find Someone Who, Random Chit, Mafia, Would You Rather, Never Have I Ever, Word Association, Acronym Game, Photo Clue, and Party Poker; policy enablement/embedded QA still gates actual Revelry exposure. The July 9, 2026 Party Quests staged setup/check-in/cancellation contract is implemented, regression-tested, and enabled for both gamma and production: gamma was flipped strict on 2026-07-09, and production `generated_content.content_type` DDL plus the strict authoring/check-in policy row were applied on 2026-07-14 after the LocalPlay-owned gamma pre-prod harness passed setup-required -> saved preview -> prepared start -> correct game lobby -> first-player auto-start -> late join -> cancellation. See the *Environment status ledger* in `DEPLOY.md` for the authoritative what-is-live-where table (this spec deliberately stops restating deploy SHAs; stale spec headers were a recurring bug).
 
 Last updated: 2026-10-10 (local source reconciliation; no live environment check)

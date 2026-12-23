@@ -4,15 +4,19 @@ import { initIAP } from '../../utils/iap';
 
 const native = vi.hoisted(() => ({
     profile: { id: 'cached-user', email: 'cached@example.com' } as { id: string; email: string } | null,
+    sessionToken: 'cached-session' as string | null,
     fetchUserProfile: vi.fn(),
-    configure: vi.fn(async (_options: { appUserID?: string; apiKey: string }) => {}),
-    logIn: vi.fn(async (_options: { appUserID: string }) => ({})),
+    configure: vi.fn(async (options: { appUserID?: string; apiKey: string }) => { void options; }),
+    logIn: vi.fn(async (options: { appUserID: string }) => { void options; return {}; }),
 }));
 
 vi.mock('../../utils/storage', () => ({
     getUserProfile: () => native.profile,
-    getSessionToken: () => 'cached-session',
+    getSessionToken: () => native.sessionToken,
     getDeviceId: () => 'device-wallet',
+    SESSION_TOKEN_KEY: 'revelry_session_token',
+    USER_PROFILE_KEY: 'revelry_user_profile',
+    clearAccountSession: () => { native.profile = null; native.sessionToken = null; },
 }));
 vi.mock('../../utils/auth', () => ({
     fetchUserProfile: native.fetchUserProfile,

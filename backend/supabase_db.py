@@ -1030,6 +1030,52 @@ def delete_game_content(owner_wallet_id: str, content_id: str, *, return_snapsho
     return bool(rows)
 
 
+def get_revelry_content_party_id(content_id: str, *, include_deleted: bool = False) -> Optional[str]:
+    """Server-only owner lookup for independently authenticated legacy callers."""
+    client = _sb()
+    packs = client.select("quiz_packs", select="id,owner_wallet_id,deleted_at",
+                          filters={"id": f"eq.{content_id}"}, limit=2)
+    games = client.select("generated_content", select="id,wallet_id",
+                          filters={"id": f"eq.{content_id}"}, limit=2)
+    if len(packs) + len(games) > 1:
+        return None
+    if packs:
+        owner = packs[0].get("owner_wallet_id") if include_deleted or packs[0].get("deleted_at") is None else None
+    elif games:
+        owner = games[0].get("wallet_id")
+    elif include_deleted:
+        tombstones = client.select("integration_content_tombstones", select="external_owner_scope",
+                                   filters={"content_id": f"eq.{content_id}"}, limit=2)
+        owner = tombstones[0].get("external_owner_scope") if len(tombstones) == 1 else None
+    else:
+        owner = None
+    prefix = "revelry:party:"
+    if not isinstance(owner, str) or not owner.startswith(prefix):
+        return None
+    party_id = owner[len(prefix):]
+    if not party_id or party_id != party_id.strip() or any(ord(char) < 32 or ord(char) == 127 for char in party_id):
+        return None
+    return party_id
+
+
+def get_deleted_integration_content(owner_wallet_id: str, content_id: str) -> Optional[dict]:
+    if not owner_wallet_id.startswith("revelry:party:") or len(owner_wallet_id) <= 14:
+        return None
+    pack = _first(_sb().select(
+        "quiz_packs", select="id,integration_updated_at_us,updated_at",
+        filters={"id": f"eq.{content_id}", "owner_wallet_id": f"eq.{owner_wallet_id}", "deleted_at": "not.is.null"},
+        limit=1,
+    ))
+    if pack:
+        return pack
+    tomb = _first(_sb().select(
+        "integration_content_tombstones", select="content_id,occurred_at_us",
+        filters={"content_id": f"eq.{content_id}", "external_owner_scope": f"eq.{owner_wallet_id}"},
+        order="occurred_at_us.desc", limit=1,
+    ))
+    return {"id": tomb["content_id"], "integration_updated_at_us": tomb["occurred_at_us"]} if tomb else None
+
+
 def _host_app_catalog_flag_from_row(row: dict) -> dict:
     item = dict(row)
     item["enabled"] = bool(item.get("enabled"))

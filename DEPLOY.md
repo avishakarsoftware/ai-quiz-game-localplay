@@ -1,6 +1,24 @@
 # Revelry Games / LocalPlay — Production Deployment Guide
 
-## Latest verified operation — November 27, 2026 PST
+## December 23 LocalPlay gamma handoff
+
+[The gamma release record](GAMMA-RELEASE-2026-12-23.md) binds the running
+`9f786784a623` image to `ed6ba1cb`, all 46 retained static files and the
+hosted quiz. All temporary SSH windows closed. Check current access and
+state before any future operation. The retained prior worker refuses saved
+snapshots at startup. Never blindly restart it after accepted play.
+
+Production remains **NO-GO**. The [earlier packet](PROD-PREPARATION-2026-12-23.md)
+records the remaining production safeguards. The later frontend source
+reconciliation did not replace the assets. Later cancellation, live media,
+mixed-client and iOS simulator results are in the
+[gamma follow-up](GAMMA-RELEASE-2026-12-23.md#further-gamma-acceptance-and-client-staging).
+The staged 54-file tree is local only. See the
+[Revelry handoff](REVELRY-HANDOFF-2026-12-23.md) for the stale creation
+receipt and remaining production checks.
+
+
+## Historical credential recovery — November 27, 2026 PST
 
 AI quiz generation is restored in gamma and production after a **credential-only**
 `GEMINI_API_KEY` replacement. Actual five-question HTTP requests passed in gamma

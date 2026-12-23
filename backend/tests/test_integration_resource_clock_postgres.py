@@ -76,7 +76,8 @@ def test_real_postgres_old_writer_clock_exact_quiz_snapshot_and_delete(pg, prefi
     assert deleted["title"] == "Old" and deleted["updated_at"] == 1
     assert deleted["integration_updated_at_us"] > original["integration_updated_at_us"]
     tomb = pg.execute(f"SELECT to_jsonb(t) FROM public.{prefix}integration_content_tombstones t WHERE content_id=%s", (generated,)).fetchone()[0]
-    assert set(tomb) == {"content_type", "content_id", "occurred_at_us"}
+    assert set(tomb) == {"content_type", "content_id", "occurred_at_us", "external_owner_scope"}
+    assert tomb["external_owner_scope"] is None
     assert "owner" not in json.dumps(tomb)
     assert pg.execute("SELECT has_function_privilege('anon',%s,'EXECUTE')", (f"public.{prefix}delete_integration_content(text,text,text)",)).fetchone()[0] is False
     assert pg.execute("SELECT has_function_privilege('service_role',%s,'EXECUTE')", (f"public.{prefix}stamp_integration_clock()",)).fetchone()[0] is False

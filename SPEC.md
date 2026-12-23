@@ -1554,7 +1554,7 @@ Product rules:
 Operational follow-up:
 
 - Keep IONOS as the public production frontend unless a later product/deployment decision changes the URL strategy.
-- Backend releases include the qualified SPA. New builds use `./scripts/deploy-gcp.sh --with-frontend` (add `--gamma` for gamma); exact-image promotion uses `--skip-build --with-frontend` only after the existing image's identity, bundled SPA and production build-value compatibility are verified. Pin the GCP project and follow the promotion runbook rather than rebuilding a validated artifact during the window.
+- Backend releases include an explicitly qualified static artifact. For the [December preserved-static candidate](PROD-PREPARATION-2026-12-23.md), retain the exact serving bytes separately from newer frontend source. Do not use the broad deploy helper as an exact-state installer: it can rebuild assets and upsert OAuth settings. New frontend publication, exact image promotion and state-preserving recovery require their own reviewed artifact/configuration and current admission; never rebuild a qualified artifact during the window.
 - After deployment, run the approved environment smoke and canonical frontend checks. `make test-remote-prod` and `make test-remote-gamma` include live generation, so their spark/LLM budget must be deliberate; `scripts/smoke-remote.py --skip-generate` omits it. Real Google/Apple sign-in and successful payment/refund evidence are separate from invalid-input guard checks.
 
 ### Release Candidate Requirements

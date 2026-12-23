@@ -44,6 +44,17 @@ def clear_state():
     socket_manager.allowed_origins = saved_origins
 
 
+@pytest.fixture(autouse=True)
+def shared_client_portal(clear_state, isolate_test_database, isolate_room_snapshots):
+    """Keep all room sockets on one event loop, as in test_e2e.
+
+    A separate TestClient portal per connection can strand a waiting
+    player when the organizer broadcasts from another thread.
+    """
+    with client:
+        yield
+
+
 def recv_until(ws, msg_type, max_messages=80):
     for index in range(max_messages):
         try:
@@ -55,16 +66,18 @@ def recv_until(ws, msg_type, max_messages=80):
     raise TimeoutError(f"Never received {msg_type}")
 
 
-def recv_oddq(ws, phase=None, max_messages=120):
+def recv_oddq(ws, phase=None, max_messages=120, **expected):
     """Odd Question joins the "simple social" family, so it rides the shared SIMPLE_SOCIAL_SYNC
     envelope with an `odd_question` key — same as would_you_rather/acronym — rather than inventing
     its own message type."""
     for _ in range(max_messages):
         data = recv_until(ws, "SIMPLE_SOCIAL_SYNC", max_messages=max_messages)
         state = data.get("odd_question", {})
-        if phase is None or state.get("phase") == phase:
+        if (phase is None or state.get("phase") == phase) and all(
+            state.get(key) == value for key, value in expected.items()
+        ):
             return data
-    raise TimeoutError(f"Never received odd_question phase {phase}")
+    raise TimeoutError(f"Never received odd_question phase {phase} with {expected}")
 
 
 def test_odd_question_full_round_over_the_wire(monkeypatch):
@@ -122,6 +135,9 @@ def test_odd_question_full_round_over_the_wire(monkeypatch):
             for nickname, ws in sockets.items():
                 ws.send_json({"type": "ODDQ_ANSWER", "text": f"answer from {nickname}"})
 
+            # Separate sockets have no shared send order. Wait for the host to see
+            # all answers and votes before advancing either phase.
+            recv_oddq(org_ws, phase=oddq.PHASE_ANSWERING, answer_count=3)
             org_ws.send_json({"type": "ODDQ_START_VOTING"})
             voting = recv_oddq(sockets[odd], phase=oddq.PHASE_VOTING)["odd_question"]
             assert len(voting["answers"]) == 3
@@ -130,6 +146,7 @@ def test_odd_question_full_round_over_the_wire(monkeypatch):
             for other in [n for n in sockets if n != odd]:
                 sockets[other].send_json({"type": "ODDQ_VOTE", "accused": odd})
 
+            recv_oddq(org_ws, phase=oddq.PHASE_VOTING, vote_count=2)
             org_ws.send_json({"type": "ODDQ_REVEAL"})
             reveal = recv_oddq(org_ws, phase=oddq.PHASE_REVEAL)["odd_question"]
             result = reveal["round_result"]

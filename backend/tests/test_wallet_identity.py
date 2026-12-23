@@ -10,6 +10,7 @@ import threading
 import uuid
 
 import pytest
+from fastapi import HTTPException
 from starlette.requests import Request
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
@@ -68,12 +69,11 @@ class TestPolymorphicWallet:
     def test_signed_out_request_resolves_to_the_device_wallet(self):
         assert tokens_mod.get_wallet_id(_req(**{"X-Device-Id": DEVICE})) == DEVICE
 
-    def test_garbage_session_token_falls_back_to_the_device(self):
-        """A corrupted/expired token must degrade to guest mode, not to an empty wallet id —
-        an empty wallet id makes every paid endpoint answer 400 and the app looks broken."""
-        resolved = tokens_mod.get_wallet_id(
-            _req(**{"X-Session-Token": "not.a.jwt", "X-Device-Id": DEVICE}))
-        assert resolved == DEVICE
+    def test_garbage_session_token_never_selects_the_device_wallet(self):
+        with pytest.raises(HTTPException) as error:
+            tokens_mod.get_wallet_id(_req(**{"X-Session-Token": "not.a.jwt", "X-Device-Id": DEVICE}))
+        assert error.value.status_code == 401
+        assert error.value.detail == auth.SESSION_EXPIRED_DETAIL
 
     def test_non_uuid_device_id_resolves_to_nothing(self):
         """Free-text device ids must not become wallets — otherwise a caller can mint wallets
@@ -82,15 +82,14 @@ class TestPolymorphicWallet:
         assert tokens_mod.get_wallet_id(_req()) == ""
 
     def test_session_for_a_deleted_account_does_not_resurrect_the_wallet(self):
-        """Session JWTs are stateless and outlive deletion. After deletion the held token must
-        read as signed-out (App Store 5.1.1(v) — deletion has to actually stick)."""
+        """Deleted account credentials must neither resurrect nor select another wallet."""
         user_id, token = _signed_in_user()
         db.get_or_create_wallet(user_id, signup_bonus=False)
         db.delete_account(user_id)
 
-        resolved = tokens_mod.get_wallet_id(_req(**{"X-Session-Token": token, "X-Device-Id": DEVICE}))
-
-        assert resolved == DEVICE
+        with pytest.raises(HTTPException) as error:
+            tokens_mod.get_wallet_id(_req(**{"X-Session-Token": token, "X-Device-Id": DEVICE}))
+        assert error.value.status_code == 401
         assert db.is_account_deleted(user_id) is True
 
     def test_balance_endpoint_reports_the_user_wallet_not_the_device_wallet(self, client):

@@ -386,6 +386,24 @@ Constraints:
 - A ready record is not independent proof that a remote file was uploaded successfully; remote byte verification remains a finalize requirement.
 - Attachment capabilities use HS256 with `MEDIA_UPLOAD_SECRET`, issuer `localplay.media`, audience `photo_clue`, scope `photo_clue_submission`, and lifetime `MEDIA_UPLOAD_TOKEN_TTL_SECONDS`. Required claims include the exact asset, owner, issued-at time, and expiry.
 
+### Compatibility with cached clients (December 23)
+
+The retained gamma and captured older production clients forward only
+`asset_id` and `image_url` from finalize. For a Photo Clue upload the single
+worker retains the original signed capability with a random 256-bit handle.
+Only the first successful owner finalize returns the handle in the response
+URL fragment (no-store). The stored URL stays canonical. Treat the fragment
+as private and never log the message or return it to other players.
+
+When the token field is absent, require an exact handle and canonical URL,
+verify the original token and ready owner record, then enforce the same
+round and actor checks. An explicit bad token cannot fall back. Consume the
+handle only on successful submission. Plain URLs, other purposes and arbitrary
+asset IDs confer no authority. The cache holds at most 2,048 entries. Expiry,
+eviction, restart or a lost finalize response requires a fresh upload for
+older clients. Current clients use the original token directly. No additional
+database or media provider changes are required.
+
 ## Scoring
 
 Default scoring:
@@ -413,6 +431,23 @@ Rules:
 - Host can skip the round if photo submission is blocked.
 - If a guesser disconnects, they can rejoin and continue guessing while the host keeps the guessing phase open.
 - Submitted photos remain attached to the round even if the clue-giver disconnects.
+
+## Camera preparation and supported uploads (December 23)
+
+The updated player accepts PNG, JPEG, WebP and browser-decodable HEIC/HEIF.
+It rejects empty files, inputs over 32 MiB and decoded dimensions over 64
+megapixels. A canvas re-encodes the pixels onto white at a maximum edge of
+1920, then 1280 or 960 as needed. Only a JPEG at most 2 MiB is signed and
+uploaded. Use the neutral filename `clue.jpg` and alt text `Photo clue`.
+Do not attach the original bytes, filename or secret prompt to the upload.
+These are client safeguards. Older clients and server endpoints still have
+the original provider limits and metadata caveats.
+
+The clue giver may retry after a failure. Block duplicate submissions during
+preparation and upload. Abort pending requests and ignore late completions
+when the clue giver, phase eligibility or round changes. The iOS target
+includes camera and photo library usage descriptions. The system chooser
+and HEIC decoder depend on the device. Test a real iPhone separately.
 
 ## Frontend UX and Follow-Ups (prompt authoring/camera controls are roadmap)
 

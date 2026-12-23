@@ -3,6 +3,76 @@
 Status: **Active test architecture (source reconciled 2026-10-10; historical release counts preserved).** Owner: Avi.
 Goal: Avi can run one command against **prod** at any time and get a trustworthy regression report.
 
+## December 23 mixed-client media and upgrade checks
+
+Run `node scripts/photo-clue-check.mjs --loopback` from `frontend` with
+a new build in `dist` and the retained gamma tree on a disposable backend
+at 127.0.0.1 port 9151. Configure the fake uploader at `/fake-upload`,
+the loopback origin as media base and `local` as the prefix. The browser
+simulates storage only in this mode. The separate `--gamma-upload` option
+creates a real standalone gamma test room and three synthetic uploads, with
+the normal test wallet and game-history effects. Use it only for an approved
+gamma test. No other remote origin is selectable. The host, two players and
+spectator use the retained client. The third player previews the fresh
+entry script and chunks in one browser context. The script refuses a changed
+gamma entry and checks the media signing response for the gamma prefix.
+
+For a local web upgrade rehearsal, run `scripts/stage-client-upgrade.py`
+with Python 3, a verified prior directory, the fresh dist directory, a new
+output directory and `--prior-sha256` from the independent inventory. Only
+the serving index may be replaced. Save its predecessor outside the public
+tree and preserve all prior files and chunks. Reject unexpected collisions
+or changes to stable files. Keep the original serving artifact for rollback.
+A cached or installed program can keep executing until navigation or update.
+Check the old and new entry generations and client caches separately.
+
+## December 23 gamma client qualification
+
+For retained clients, use the actual client bytes with a disposable backend
+and a loopback-only simulated uploader. The Photo Clue case in
+`frontend/e2e/foundation-games-live.spec.ts` selects a PNG, guesses and
+reveals. In the compatibility run only API/socket destinations and the
+storage transport are redirected. Never edit the socket frames or enable
+live billing to make the test pass. A browser file picker does not certify a
+physical camera or the IONOS service. Run `backend/tests/test_photo_clue_media.py`
+to check first-finalize delivery, owner isolation, proof expiry, single use,
+cache eviction, signing-key changes and rejection of downgrade attempts.
+
+From `frontend`, build and serve the output with Vite preview on loopback.
+Set `PLAYWRIGHT_BASE_URL` to that HTTP listener and run
+`npm run test:managed-recovery`. The recovery and persistence suites are
+separate from the normal live suite. Supply `MANAGED_LEGACY_STATIC_DIR`
+with the pinned baseline index and `assets/index-Dt1Fgoy2.js` to include
+the historical cases. Report skips if those bytes are unavailable. Browser
+mocks block service workers. Run `e2e/host-app-service-worker.mock.mjs`
+separately against the built index with its verified SHA-256. Check a real
+local cancellation as well as reload, durable seat selection, storage
+failures and terminal return. See the [gamma results](GAMMA-RELEASE-2026-12-23.md).
+
+## December 23 production-candidate qualification
+
+[The December evidence ledger](RELEASE-EVIDENCE-2026-12.md) records the exact
+source/image and overlapping selections. The normal broad backend lane uses
+isolated SQLite; the opted-in PostgREST lane uses only named disposable local
+containers. The explicit network-none ownership fixture proves both prefixes,
+nullable-column upgrade, old writers, rollback and unrelated sentinel/ACL
+preservation. Missing hosted migration-frontier evidence is still a release gate.
+
+`test_revelry_production_compatibility.py` checks legacy bearer-only service
+requests while preserving authoring/explicit-party guards and adapter failure
+propagation. `test_revelry_production_consumer_pair.py` additionally executes
+hash-pinned selected `e8b97eca` source with synthetic transport/storage when
+`REVELRY_PRODUCTION_CONSUMER_FIXTURE_DIR` names the independently prepared local
+fixture. Its three default skips do not certify the production pair. The test
+characterizes the receiver's preclaim/duplicate failure, not a fix or full-app pass.
+
+Keep current frontend source tests/build, exact retained serving bytes, physical
+clients and hosted qualification separate. The qualification builder checks all
+packaged source and 46 static hashes and never deploys/publishes. A new candidate
+requires fresh gamma acceptance; health/static delivery does not attest VM code.
+No gamma database backup, shared login or hosted SQL is needed for these local
+checks. Production recovery prerequisites remain in the preparation packet.
+
 ## Local source reconciliation — October 10, 2026
 
 This document mixes active test contracts, built runners and dated measurements. The source

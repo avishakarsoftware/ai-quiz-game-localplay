@@ -33,8 +33,25 @@ describe('host-app mode filtering', () => {
         expect(isHostAppSurfaceLocation('/revelry/games', '')).toBe(true);
         expect(isHostAppSurfaceLocation('/organizer', '?embed=1&launch_token=abc')).toBe(true);
         expect(isHostAppSurfaceLocation('/join', '?launch_token=abc')).toBe(true);
+        expect(isHostAppSurfaceLocation('/join', '?room=ROOM42&embed=1')).toBe(true);
         expect(isHostAppSurfaceLocation('/spectator', '?embed=1')).toBe(true);
         expect(isHostAppSurfaceLocation('/organizer', '')).toBe(false);
+    });
+
+    it.each(['/join', '/join/ROOM42', '/organizer', '/spectate'])('keeps the managed shell after launch-token consumption on %s', (path) => {
+        expect(isHostAppSurfaceLocation(path, '?session_id=managed-1&party_id=party-1')).toBe(true);
+        expect(isHostAppSurfaceLocation(path, '?session_id=managed-1')).toBe(true);
+    });
+
+    it.each(['/join', '/join/ROOM42', '/organizer'])('leaves legacy standalone entry unchanged on %s', (path) => {
+        expect(isHostAppSurfaceLocation(path, '')).toBe(false);
+        expect(isHostAppSurfaceLocation(path, '?room=ROOM42')).toBe(false);
+    });
+
+    it.each(['/join', '/join/ROOM42', '/organizer'])('hides standalone chrome for explicit party scope on %s', (path) => {
+        for (const query of ['?party_id=party-1', '?party_id=', '?external_container_id=party-1', '?external_container_id=']) {
+            expect(isHostAppSurfaceLocation(path, query)).toBe(true);
+        }
     });
 
     it('only exposes launchable catalog games in host-app menus', () => {
