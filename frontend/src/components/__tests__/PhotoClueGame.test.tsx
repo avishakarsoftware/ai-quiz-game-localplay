@@ -1,7 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import PhotoClueGame from '../PhotoClueGame';
+import { prepareCluePhoto } from '../../utils/prepareCluePhoto';
 import { apiFetch } from '../../utils/api';
 import type { PhotoClueState } from '../../types';
+
+vi.mock('../../utils/prepareCluePhoto', () => ({
+    prepareCluePhoto: vi.fn(async () => new File(['converted'], 'clue.jpg', { type: 'image/jpeg' })),
+}));
 
 vi.mock('../../utils/api', () => ({ apiFetch: vi.fn() }));
 
@@ -47,9 +52,33 @@ describe('PhotoClueGame upload attachment', () => {
         expect(apiFetch).toHaveBeenNthCalledWith(1, '/media/upload-url', expect.objectContaining({
             body: expect.stringContaining('"purpose":"photo_clue_submission"'),
         }));
-        expect(apiFetch).toHaveBeenNthCalledWith(2, '/media/img_clue/finalize', expect.any(Object));
+        expect(JSON.parse(String(vi.mocked(apiFetch).mock.calls[0][1]?.body))).toMatchObject({
+            filename: 'clue.jpg', mime_type: 'image/jpeg', bytes: 9,
+        });
+        expect(apiFetch).toHaveBeenNthCalledWith(2, '/media/img_clue/finalize', expect.objectContaining({
+            body: JSON.stringify({ bytes: 9, alt_text: 'Photo clue' }),
+        }));
         expect(uploadFetch).toHaveBeenCalledOnce();
         expect(screen.getByText('Photo submitted')).toBeInTheDocument();
+    });
+
+    it('blocks duplicate uploads and drops a late response when the host moves on', async () => {
+        const onPhotoReady = vi.fn();
+        let release!: (file: File) => void;
+        vi.mocked(prepareCluePhoto).mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+        const { container, rerender } = render(<PhotoClueGame state={state} role="player" nickname="Alice" onPhotoReady={onPhotoReady} />);
+        const file = new File(['camera'], 'photo.jpg', { type: 'image/jpeg' });
+        const input = container.querySelector('input[type=file]')!;
+        fireEvent.change(input, { target: { files: [file] } });
+        expect(screen.getByRole('button', { name: 'Choose Photo' })).toBeDisabled();
+        fireEvent.change(input, { target: { files: [file] } });
+        expect(prepareCluePhoto).toHaveBeenCalledOnce();
+        rerender(<PhotoClueGame state={{ ...state, current_round_index: 1 }} role="player" nickname="Alice" onPhotoReady={onPhotoReady} />);
+        release(file);
+        await Promise.resolve();
+        expect(apiFetch).not.toHaveBeenCalled();
+        expect(onPhotoReady).not.toHaveBeenCalled();
+        expect(screen.getByRole('button', { name: 'Choose Photo' })).toBeEnabled();
     });
 
     it('rejects a signing response without an attachment token before uploading', async () => {

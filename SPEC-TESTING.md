@@ -3,6 +3,29 @@
 Status: **Active test architecture (source reconciled 2026-10-10; historical release counts preserved).** Owner: Avi.
 Goal: Avi can run one command against **prod** at any time and get a trustworthy regression report.
 
+## December 23 mixed-client media and upgrade checks
+
+Run `node scripts/photo-clue-check.mjs --loopback` from `frontend` with
+a new build in `dist` and the retained gamma tree on a disposable backend
+at 127.0.0.1 port 9151. Configure the fake uploader at `/fake-upload`,
+the loopback origin as media base and `local` as the prefix. The browser
+simulates storage only in this mode. The separate `--gamma-upload` option
+creates a real standalone gamma test room and three synthetic uploads, with
+the normal test wallet and game-history effects. Use it only for an approved
+gamma test. No other remote origin is selectable. The host, two players and
+spectator use the retained client. The third player previews the fresh
+entry script and chunks in one browser context. The script refuses a changed
+gamma entry and checks the media signing response for the gamma prefix.
+
+For a local web upgrade rehearsal, run `scripts/stage-client-upgrade.py`
+with Python 3, a verified prior directory, the fresh dist directory, a new
+output directory and `--prior-sha256` from the independent inventory. Only
+the serving index may be replaced. Save its predecessor outside the public
+tree and preserve all prior files and chunks. Reject unexpected collisions
+or changes to stable files. Keep the original serving artifact for rollback.
+A cached or installed program can keep executing until navigation or update.
+Check the old and new entry generations and client caches separately.
+
 ## December 23 gamma client qualification
 
 For retained clients, use the actual client bytes with a disposable backend

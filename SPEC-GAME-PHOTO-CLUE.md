@@ -432,6 +432,23 @@ Rules:
 - If a guesser disconnects, they can rejoin and continue guessing while the host keeps the guessing phase open.
 - Submitted photos remain attached to the round even if the clue-giver disconnects.
 
+## Camera preparation and supported uploads (December 23)
+
+The updated player accepts PNG, JPEG, WebP and browser-decodable HEIC/HEIF.
+It rejects empty files, inputs over 32 MiB and decoded dimensions over 64
+megapixels. A canvas re-encodes the pixels onto white at a maximum edge of
+1920, then 1280 or 960 as needed. Only a JPEG at most 2 MiB is signed and
+uploaded. Use the neutral filename `clue.jpg` and alt text `Photo clue`.
+Do not attach the original bytes, filename or secret prompt to the upload.
+These are client safeguards. Older clients and server endpoints still have
+the original provider limits and metadata caveats.
+
+The clue giver may retry after a failure. Block duplicate submissions during
+preparation and upload. Abort pending requests and ignore late completions
+when the clue giver, phase eligibility or round changes. The iOS target
+includes camera and photo library usage descriptions. The system chooser
+and HEIC decoder depend on the device. Test a real iPhone separately.
+
 ## Frontend UX and Follow-Ups (prompt authoring/camera controls are roadmap)
 
 Organizer:

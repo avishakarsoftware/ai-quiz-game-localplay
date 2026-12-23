@@ -10,7 +10,12 @@ snapshots at startup. Never blindly restart it after accepted play.
 
 Production remains **NO-GO**. The [earlier packet](PROD-PREPARATION-2026-12-23.md)
 records the remaining production safeguards. The later frontend source
-reconciliation did not replace the assets. No Revelry change is included.
+reconciliation did not replace the assets. Later cancellation, live media,
+mixed-client and iOS simulator results are in the
+[gamma follow-up](GAMMA-RELEASE-2026-12-23.md#further-gamma-acceptance-and-client-staging).
+The staged 54-file tree is local only. See the
+[Revelry handoff](REVELRY-HANDOFF-2026-12-23.md) for the stale creation
+receipt and remaining production checks.
 
 
 ## Historical credential recovery — November 27, 2026 PST

@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { LeaderboardEntry, PhotoClueState } from '../types';
+import { prepareCluePhoto } from '../utils/prepareCluePhoto';
 import { apiFetch } from '../utils/api';
 import { mediaUrl } from '../utils/media';
 import GameImage from './media/GameImage';
@@ -47,6 +48,16 @@ export default function PhotoClueGame({
     const isGuessing = state.phase === 'PHOTO_GUESSING';
     const isReveal = state.phase === 'PHOTO_REVEAL' || state.phase === 'PODIUM';
     const canUpload = isPlayer && isClueGiver && isWaitingForPhoto;
+    const [uploading, setUploading] = useState(false);
+    const activeUpload = useRef<AbortController | null>(null);
+    useEffect(() => {
+        setUploadStatus('');
+        setUploading(false);
+        return () => {
+            activeUpload.current?.abort();
+            activeUpload.current = null;
+        };
+    }, [canUpload, state.current_round_index, state.clue_giver_id]);
     const canGuess = isPlayer && !isClueGiver && isGuessing;
     const title = state.config?.game_title || 'Photo Clue';
     const imageUrl = state.image_url ? mediaUrl(state.image_url) : '';
@@ -58,12 +69,21 @@ export default function PhotoClueGame({
         setGuess('');
     };
 
-    const uploadPhoto = async (file: File) => {
-        if (!onPhotoReady) return;
-        setUploadStatus('Uploading photo...');
+    const uploadPhoto = async (source: File) => {
+        if (!canUpload || !onPhotoReady || activeUpload.current) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        activeUpload.current = controller;
+        setUploading(true);
+        setUploadStatus('Preparing photo...');
+        let prepared = false;
         try {
+            const file = await prepareCluePhoto(source);
+            if (signal.aborted) return;
+            prepared = true;
+            setUploadStatus('Uploading photo...');
             const signRes = await apiFetch('/media/upload-url', {
-                method: 'POST',
+                method: 'POST', signal,
                 body: JSON.stringify({
                     filename: file.name,
                     mime_type: file.type,
@@ -77,19 +97,27 @@ export default function PhotoClueGame({
             const form = new FormData();
             Object.entries(signed.upload.fields as Record<string, string>).forEach(([key, value]) => form.append(key, value));
             form.append('file', file);
-            const uploadRes = await fetch(signed.upload.url, { method: 'POST', body: form });
+            const uploadRes = await fetch(signed.upload.url, { method: 'POST', body: form, signal });
             if (!uploadRes.ok) throw new Error('upload_failed');
             const finalizeRes = await apiFetch(`/media/${signed.asset.id}/finalize`, {
-                method: 'POST',
-                body: JSON.stringify({ bytes: file.size, alt_text: state.secret_prompt?.answer || title }),
+                method: 'POST', signal,
+                body: JSON.stringify({ bytes: file.size, alt_text: 'Photo clue' }),
             });
             if (!finalizeRes.ok) throw new Error('finalize_failed');
             const finalized = await finalizeRes.json();
             if (finalized.asset.id !== signed.asset.id || finalized.asset.status !== 'ready') throw new Error('finalize_invalid');
+            if (signal.aborted) return;
             onPhotoReady(finalized.asset.id, signed.attachment_token);
             setUploadStatus('Photo submitted');
         } catch {
-            setUploadStatus('Photo upload failed. Try another image.');
+            if (!signal.aborted) setUploadStatus(prepared
+                ? 'Photo upload failed. Try another image.'
+                : 'Could not prepare this photo. Choose a JPEG, PNG or WebP under 32 MB.');
+        } finally {
+            if (activeUpload.current === controller) {
+                activeUpload.current = null;
+                setUploading(false);
+            }
         }
     };
 
@@ -125,7 +153,7 @@ export default function PhotoClueGame({
                         <input
                             ref={fileRef}
                             type="file"
-                            accept="image/png,image/jpeg,image/webp"
+                            accept="image/png,image/jpeg,image/webp,image/heic,image/heif"
                             className="hidden"
                             onChange={(event) => {
                                 const file = event.target.files?.[0];
@@ -133,10 +161,10 @@ export default function PhotoClueGame({
                                 event.currentTarget.value = '';
                             }}
                         />
-                        <button type="button" className="btn btn-primary w-full" onClick={() => fileRef.current?.click()}>
+                        <button type="button" className="btn btn-primary w-full" disabled={uploading} onClick={() => fileRef.current?.click()}>
                             Choose Photo
                         </button>
-                        {uploadStatus && <p className="text-center opacity-70">{uploadStatus}</p>}
+                        {uploadStatus && <p role="status" className="text-center opacity-70">{uploadStatus}</p>}
                     </div>
                 )}
 
