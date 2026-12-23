@@ -141,3 +141,19 @@ upgrade for supported clients and qualify the exact production delivery tree.
   Verify hosted cancellation, supported cached/native builds, physical iOS and
   live media separately. A changed serving artifact needs new gamma checks.
   Keep the production safeguards in the [preparation packet](PROD-PREPARATION-2026-12-23.md).
+
+## Subsequent offline checks
+
+The pinned Revelry gamma revision `ec6c0909` passed 166 offline tests in
+`test_games_atomic_callback_unit.py` and `test_games_workspace_reconciliation_unit.py`.
+The 425-item fixture needed three reads and staged just the two changed rows.
+These checks used fake storage with network connections disabled. Hosted
+performance and real production SQL recovery still require separate evidence.
+
+[Follow-up branch CI](https://github.com/avishakarsoftware/ai-quiz-game-localplay/actions/runs/51270296514)
+exposed a test ordering race in Odd Question. The organizer could reveal before
+the server had counted votes from separate player sockets. The test now waits
+for the organizer's three-answer and two-vote syncs before advancing. All
+original secrecy and scoring assertions remain. Under coverage, 100 full
+rounds and the minimum-player rejection passed locally. This test-only fix
+does not change the deployed worker or its assets.
