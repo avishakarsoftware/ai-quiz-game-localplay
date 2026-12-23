@@ -41,6 +41,7 @@
             || window.location.pathname.startsWith('/revelry/')
             || params.get('embed') === '1'
             || params.has('launch_token')
+            || params.has('session_id')
             || params.has('party_games_token')
             || params.has('authoring_token');
           if (isHostAppSurface) return;

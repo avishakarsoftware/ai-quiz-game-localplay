@@ -23,6 +23,7 @@ test.describe('Player and TV entry surfaces', () => {
       expect(route.request().url()).toContain('scope=player');
       await route.fulfill({
         json: {
+          session_id: '11111111-1111-4111-8111-111111111111',
           room_code: 'TVJVNA',
           launch_context: {
             host_app: 'revelry',
@@ -50,6 +51,7 @@ test.describe('Player and TV entry surfaces', () => {
       await waitToResolve;
       await route.fulfill({
         json: {
+          session_id: '11111111-1111-4111-8111-111111111111',
           room_code: 'TVJVNA',
           launch_context: {
             host_app: 'revelry',

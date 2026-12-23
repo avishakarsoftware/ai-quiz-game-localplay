@@ -5,6 +5,8 @@ const useRemoteBaseURL = Boolean(process.env.PLAYWRIGHT_BASE_URL);
 
 export default defineConfig({
   testDir: './e2e',
+  // These suites require their dedicated loopback-only configs.
+  testIgnore: '**/managed-player-*.mock.spec.ts',
   fullyParallel: true,
   reporter: process.env.CI ? 'github' : 'list',
   use: {
