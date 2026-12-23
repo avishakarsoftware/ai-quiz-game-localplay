@@ -157,3 +157,12 @@ for the organizer's three-answer and two-vote syncs before advancing. All
 original secrecy and scoring assertions remain. Under coverage, 100 full
 rounds and the minimum-player rejection passed locally. This test-only fix
 does not change the deployed worker or its assets.
+
+The next [CI run](https://github.com/avishakarsoftware/ai-quiz-game-localplay/actions/runs/51271572078)
+passed Odd Question but timed out waiting for a QUESTION in the podium-reset
+scenario on its disposable PostgREST job. The same timeout reproduced locally
+on attempt 34 with three independent TestClient portals and SQLite. Both
+socket modules now use a single TestClient context per test, as the serial
+end-to-end suite does. The reset test asserts that the organizer and both
+players share the same portal. Stress under coverage passed 100 reset flows,
+100 Odd Question rounds and 14 other cases without changing timeouts.

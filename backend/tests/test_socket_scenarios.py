@@ -56,6 +56,17 @@ def _clean_rooms():
     manager.rooms.clear()
 
 
+@pytest.fixture(autouse=True)
+def shared_client_portal(_clean_rooms, isolate_test_database, isolate_room_snapshots):
+    """Keep all room sockets on one event loop, as in test_e2e.
+
+    A separate TestClient portal per connection can strand a waiting
+    player when the organizer broadcasts from another thread.
+    """
+    with client:
+        yield
+
+
 HEADERS = {"X-Device-ID": "00000000-0000-0000-0000-000000000001"}
 
 
@@ -277,6 +288,8 @@ def test_reset_after_podium_moves_players_into_next_lobby():
     p1_ctx, p1 = _join(room_code, "p1", "Ada")
     p2_ctx, p2 = _join(room_code, "p2", "Grace")
     try:
+        assert client.portal is not None
+        assert org.portal is p1.portal is p2.portal is client.portal
         recv_until(org, "PLAYER_JOINED", max_messages=10)
         recv_until(org, "PLAYER_JOINED", max_messages=10)
 

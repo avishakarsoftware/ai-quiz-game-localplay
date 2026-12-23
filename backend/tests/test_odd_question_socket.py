@@ -44,6 +44,17 @@ def clear_state():
     socket_manager.allowed_origins = saved_origins
 
 
+@pytest.fixture(autouse=True)
+def shared_client_portal(clear_state, isolate_test_database, isolate_room_snapshots):
+    """Keep all room sockets on one event loop, as in test_e2e.
+
+    A separate TestClient portal per connection can strand a waiting
+    player when the organizer broadcasts from another thread.
+    """
+    with client:
+        yield
+
+
 def recv_until(ws, msg_type, max_messages=80):
     for index in range(max_messages):
         try:
