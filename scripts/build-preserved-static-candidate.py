@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an offline qualification image; this command never deploys or publishes.
+"""Build an offline qualification or gamma image; this command never deploys or publishes.
 
 The pinned base contains the retained gamma assets, including the 17 files absent
 from its older bare image. A production packet still needs current production
@@ -50,9 +50,12 @@ def digest_map(mapping):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--qualification", action="store_true", required=True)
+    purpose = parser.add_mutually_exclusive_group(required=True)
+    purpose.add_argument("--qualification", action="store_true")
+    purpose.add_argument("--gamma", action="store_true", help="Label for gamma only. Never publish or switch here.")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    label = "gamma-only" if args.gamma else "qualification-only"
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False, mode=0o700)
     revision = run(["git", "-C", str(ROOT), "rev-parse", "HEAD"])
@@ -69,7 +72,7 @@ def main():
     if not sources or not {"main.py", "socket_manager.py", "db.py", "supabase_db.py"} <= hashes.keys():
         raise SystemExit("Missing runtime source")
     suffix = revision[:12] + "-" + output.name.lower()
-    tag = "localplay-qualification:" + suffix
+    tag = ("localplay-gamma:" if args.gamma else "localplay-qualification:") + suffix
     base_tag = "localplay-qualification-base:" + suffix
     for name in (tag, base_tag):
         existing = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", name], capture_output=True)
@@ -85,7 +88,7 @@ def main():
         recipe = (
             "FROM " + base_tag + "\nCOPY runtime/ /app/\n"
             'LABEL org.opencontainers.image.revision="' + revision + '"\n'
-            'LABEL localplay.artifact.purpose="qualification-only"\n'
+            'LABEL localplay.artifact.purpose="' + label + '"\n'
         )
         (context / "Dockerfile").write_text(recipe)
         (output / "Dockerfile.recorded").write_text(recipe)
@@ -100,7 +103,7 @@ def main():
         raise SystemExit("Candidate source or preserved assets differ")
     result = {
         "recorded_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "purpose": "qualification-only; production capture and promotion gates remain open",
+        "purpose": label + "; production capture and promotion gates remain open",
         "source_commit": revision, "image_descriptor": image_id, "local_tag": tag,
         "base_descriptor": BASE, "base_config": CONFIG, "base_local_tag": base_tag,
         "runtime_source_sha256": hashes, "static_sha256": after["static"],
