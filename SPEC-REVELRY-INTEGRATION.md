@@ -2,19 +2,24 @@
 
 ## December 23 candidate reconciliation
 
-The [production preparation packet](PROD-PREPARATION-2026-12-23.md) binds the
-reconciled source, the preserved static artifact and the actual older Revelry
-production consumer. The December 22 gamma image includes additional reclaim,
-activity, retry-authentication and owner-proven deletion behavior beyond its
-archived source ref. Those repairs are carried forward with newer work; the
-candidate differs and requires fresh gamma qualification before production.
-No Revelry deployment/configuration or hosted schema change is authorized here.
+The [December 23 gamma release](GAMMA-RELEASE-2026-12-23.md) carries the
+December 22 reclaim, activity, retry-authentication and owner-proven deletion
+changes forward with newer LocalPlay work. The hosted quiz passed with the
+unchanged Revelry gamma consumer. Production remains blocked.
 
-The preserved/captured older web bundles omit Photo Clue's attachment proof,
-which the newer backend requires. The newer source frontend implements it;
-that source is not the packaged static artifact. This pairing remains blocked
-until an authorized supported-client strategy is qualified. Keep the token
-check and existing feature policy; camera-waived gameplay is not upload proof.
+Managed players must verify that the accepted runtime credential can be
+read back before dropping launch recovery information. A terminal return
+must survive reload without a new socket, credential or launch redemption.
+The older production browser failed the return-action check on reload.
+Do not relax the server's rejection to work around a cached client.
+
+The retained gamma and captured older production web bundles omit the
+explicit Photo Clue token. Both echo the finalized URL, so the
+[legacy upload exchange](SPEC-GAME-PHOTO-CLUE.md#compatibility-with-cached-clients-december-23)
+can verify the original capability without trusting a socket URL or wallet.
+Both unchanged bundles passed file selection, attachment, guess and reveal
+against the repaired local backend with simulated media storage. This does
+not certify native cameras or provider storage.
 
 For versioned Revelry sessions, `last_activity_at` reflects the durable version,
 so a heartbeat alone cannot change it at an unchanged `updated_at`. Legacy

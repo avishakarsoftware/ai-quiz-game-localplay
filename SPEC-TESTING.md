@@ -3,6 +3,29 @@
 Status: **Active test architecture (source reconciled 2026-10-10; historical release counts preserved).** Owner: Avi.
 Goal: Avi can run one command against **prod** at any time and get a trustworthy regression report.
 
+## December 23 gamma client qualification
+
+For retained clients, use the actual client bytes with a disposable backend
+and a loopback-only simulated uploader. The Photo Clue case in
+`frontend/e2e/foundation-games-live.spec.ts` selects a PNG, guesses and
+reveals. In the compatibility run only API/socket destinations and the
+storage transport are redirected. Never edit the socket frames or enable
+live billing to make the test pass. A browser file picker does not certify a
+physical camera or the IONOS service. Run `backend/tests/test_photo_clue_media.py`
+to check first-finalize delivery, owner isolation, proof expiry, single use,
+cache eviction, signing-key changes and rejection of downgrade attempts.
+
+From `frontend`, build and serve the output with Vite preview on loopback.
+Set `PLAYWRIGHT_BASE_URL` to that HTTP listener and run
+`npm run test:managed-recovery`. The recovery and persistence suites are
+separate from the normal live suite. Supply `MANAGED_LEGACY_STATIC_DIR`
+with the pinned baseline index and `assets/index-Dt1Fgoy2.js` to include
+the historical cases. Report skips if those bytes are unavailable. Browser
+mocks block service workers. Run `e2e/host-app-service-worker.mock.mjs`
+separately against the built index with its verified SHA-256. Check a real
+local cancellation as well as reload, durable seat selection, storage
+failures and terminal return. See the [gamma results](GAMMA-RELEASE-2026-12-23.md).
+
 ## December 23 production-candidate qualification
 
 [The December evidence ledger](RELEASE-EVIDENCE-2026-12.md) records the exact

@@ -1,5 +1,9 @@
 # LocalPlay production preparation — December 23, 2026
 
+> **Later December 23 update.** [Gamma release and hosted verification](GAMMA-RELEASE-2026-12-23.md)
+> supersede the earlier SSH, Photo Clue and gamma qualification findings below.
+> The earlier image is historical. Production remains **NO-GO**.
+
 **Status: production NO-GO. Source reconciled and a local qualification image is
 frozen; this is a preparation/report packet, not cutover authority.** The owner
 requested the exact candidate, tests and blockers before production changes.

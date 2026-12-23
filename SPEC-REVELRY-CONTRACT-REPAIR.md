@@ -1,9 +1,9 @@
 # Revelry–LocalPlay Contract Repair
 
-Updated: December 23, 2026. Status: reconciled production-preparation candidate;
-hosted gamma requalification, production and native admission remain open. See
-[the exact packet](PROD-PREPARATION-2026-12-23.md). This is not deployment or
-database-apply authorization. The October audit background below is historical.
+Updated December 23, 2026. [Gamma deployment and hosted quiz](GAMMA-RELEASE-2026-12-23.md)
+passed for the recorded LocalPlay image with preserved assets. Production
+and native admission remain open. This document grants no deployment or
+database authorization. The October audit background below is historical.
 
 The audit began with LocalPlay's reconciled working tree on `3a6af36b` and Revelry
 `main` on `e6371bce`. Revelry advanced to `a1f78702` through unrelated cover/prepared

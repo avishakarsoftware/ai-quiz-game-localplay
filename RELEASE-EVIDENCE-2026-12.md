@@ -1,5 +1,9 @@
 # December 2026 LocalPlay candidate evidence
 
+> **Later December 23 update.** [Gamma release and hosted verification](GAMMA-RELEASE-2026-12-23.md)
+> supersede the earlier SSH, Photo Clue and gamma qualification findings below.
+> The earlier image is historical. Production remains **NO-GO**.
+
 ## December 23 source reconciliation and preparation
 
 Production remains **NO-GO**; no hosted deployment, SQL application or Revelry
